@@ -1,0 +1,7 @@
+# Default owner for everything
+* @MafdyADaoud
+
+# The scoring model and privacy-sensitive storage need the maintainer's review
+/crates/fogline-core/ @MafdyADaoud
+/crates/fogline-store/ @MafdyADaoud
+/SECURITY.md @MafdyADaoud

@@ -1,0 +1,47 @@
+name: 🤝 Become a design partner
+description: Help shape Fogline with your team and get early access, free
+title: "Design partner: <your team or company>"
+labels: ["design-partner"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Design partners try Fogline early, tell us what works, and shape the roadmap. In return you get early access and direct support, free.
+        **This issue is public.** Share only what you're comfortable sharing; we'll continue privately.
+  - type: input
+    id: team
+    attributes:
+      label: Team or company
+    validations:
+      required: true
+  - type: dropdown
+    id: size
+    attributes:
+      label: Engineers on the team
+      options: ["1-5", "6-20", "21-50", "51-200", "200+"]
+    validations:
+      required: true
+  - type: dropdown
+    id: ai-share
+    attributes:
+      label: Roughly how much of your new code do AI agents write?
+      options: ["Under 25%", "25-50%", "50-75%", "Over 75%", "Not sure"]
+  - type: checkboxes
+    id: platforms
+    attributes:
+      label: Code platforms you use
+      options:
+        - label: GitHub
+        - label: GitLab
+        - label: Azure DevOps
+        - label: Bitbucket
+  - type: textarea
+    id: pain
+    attributes:
+      label: What worries you most about AI-written code on your team?
+    validations:
+      required: true
+  - type: input
+    id: contact
+    attributes:
+      label: Best way to reach you (optional)

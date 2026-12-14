@@ -1,0 +1,19 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Fogline local output
+fogline-map.html
+.fogline/
+
+# Editors and OS
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+.DS_Store
+Thumbs.db
+
+# Secrets
+.env
+.env.*

@@ -1,0 +1,24 @@
+//! # fogline-core
+//!
+//! The pure heart of Fogline: domain types, the scoring model and the policy
+//! defaults. This crate does **no I/O**, reads no clock and uses no randomness,
+//! so the exact same logic runs natively, in CI, on the server and in
+//! WebAssembly (VS Code, the browser).
+//!
+//! The model in one paragraph: every time a person engages with a module
+//! (writes it, reviews it substantively, explains it back, fixes an incident in
+//! it) Fogline records a [`Signal`]. Signals fade with time and with change to
+//! the module. The decayed, weighted sum is squashed into a 0–1 [`score`]. A
+//! person "understands" a module above a threshold, and a team's
+//! [`understanding_coverage`] is the share of critical modules that at least
+//! `min_experts` people understand.
+
+pub mod policy;
+pub mod score;
+pub mod signal;
+
+pub use policy::ScoringPolicy;
+pub use score::{
+    change_decay, comprehension_debt, evidence, score, time_decay, understanding_coverage,
+};
+pub use signal::{Signal, SignalKind};

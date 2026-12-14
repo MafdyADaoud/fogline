@@ -1,0 +1,19 @@
+[package]
+name = "fogline-store"
+description = "Storage: SQLite for the local CLI, Postgres for hosted deployments."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish = false
+
+[dependencies]
+fogline-core.workspace = true
+
+[lints]
+workspace = true

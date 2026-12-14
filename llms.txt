@@ -1,0 +1,15 @@
+# Fogline
+
+> Fogline measures who on a team actually understands which parts of a codebase, as AI agents write more of the code. It turns engagement (substantive reviews, explain-backs, edits, incident fixes) into a 0–1 understanding score per person and module, shows a fog-of-war map of the codebase, and exposes it to AI agents through an MCP server. Rust, Apache-2.0, pre-alpha.
+
+## Docs
+
+- [README](README.md): what Fogline is, who it is for, configuration and roadmap
+- [Implementation plan](docs/PLAN.md): architecture, data model, scoring formulas, MCP tools, privacy rules, all tasks
+- [Roadmap](ROADMAP.md): task checklist by phase
+- [Agent rules](AGENTS.md): how AI coding agents should work in this repository
+
+## Code
+
+- [fogline-core scoring model](crates/fogline-core/src/score.rs): decay, score, Understanding Coverage, comprehension debt
+- [fogline CLI](crates/fogline-cli/src/main.rs): commands and the working `fogline demo`

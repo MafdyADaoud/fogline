@@ -1,0 +1,43 @@
+name: 💡 Feature request
+description: Suggest an idea or improvement
+labels: ["enhancement", "triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way? Problems matter more than solutions here.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Scoring model
+        - CLI
+        - PR briefings and self-checks
+        - Merge gates and policy
+        - Map and dashboard
+        - Gamification
+        - MCP and AI agents
+        - Platforms (GitHub, GitLab, Azure DevOps, Bitbucket)
+        - Privacy and security
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: role
+    attributes:
+      label: Your role
+      options: [Developer, Tech lead, Engineering manager, CTO or VP Engineering, Other]
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I'd like to help build this

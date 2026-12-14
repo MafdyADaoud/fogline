@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "If you use Fogline or its scoring model in research, please cite it."
+title: "Fogline: measuring who understands which parts of a codebase"
+type: software
+authors:
+  - name: "The Fogline Authors"
+repository-code: "https://github.com/MafdyADaoud/fogline"
+license: Apache-2.0
+keywords:
+  - comprehension debt
+  - AI-generated code
+  - bus factor
+  - code review
+  - developer tools

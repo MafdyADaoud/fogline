@@ -1,0 +1,51 @@
+# Fogline dogfoods itself. This is the policy for this repository.
+# Schema and every option: docs/PLAN.md, section "Configuration system".
+version: 1
+preset: balanced
+platform: github
+mode: ci_only
+
+llm:
+  provider: anthropic
+  key_env: FOGLINE_LLM_KEY
+  monthly_budget_usd: 20
+
+visibility:
+  individual: private
+  require_consent: true
+
+selfcheck:
+  questions: 3
+  types: [explain, predict_output, spot_the_bug]
+  answerer: author
+  language: en
+
+gates:
+  - name: core-soft-gate
+    paths: ["crates/fogline-core/**"]
+    when: { or_size_gte: 50 }
+    mode: soft_block
+    bypass: { roles: [lead], reason_required: true }
+  - name: default
+    paths: ["**"]
+    mode: advisory
+
+scoring:
+  half_life_days: 90
+  expert_threshold: 0.6
+  min_experts: 2
+  critical_paths_add: ["crates/fogline-core/**", "crates/fogline-store/**"]
+
+game:
+  mode: cooperative
+  leaderboards: team_only
+  season_weeks: 12
+  streaks: { respect_working_week: true, grace_days: 2 }
+
+notify:
+  digest: weekly
+  working_week: [mon, tue, wed, thu, sat]
+
+data:
+  retention_months: 12
+  store_snippets: false

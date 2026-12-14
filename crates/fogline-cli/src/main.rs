@@ -1,0 +1,144 @@
+//! `fogline` — see who on your team understands which parts of your codebase.
+
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+use fogline_core::{ScoringPolicy, Signal, SignalKind, evidence, score};
+
+/// Fogline measures who understands which parts of your codebase, and helps
+/// your team push back the fog left by AI-generated code.
+#[derive(Parser)]
+#[command(name = "fogline", version, about, long_about = None)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Scan git history and report AI share, critical modules and experts per module.
+    Scan {
+        /// Repository to scan.
+        #[arg(default_value = ".")]
+        path: String,
+        /// Months of history to read.
+        #[arg(long, default_value_t = 12)]
+        months: u32,
+    },
+    /// Render the fog-of-war map as a self-contained HTML file.
+    Map {
+        /// Output file.
+        #[arg(long, default_value = "fogline-map.html")]
+        out: String,
+    },
+    /// Write a 2-minute brief for a module or path.
+    Brief {
+        /// Module or path to brief.
+        path: String,
+    },
+    /// Run the self-check for the current branch's changes.
+    Check,
+    /// Validate, explain or simulate the team policy in `.fogline.yml`.
+    Policy {
+        #[command(subcommand)]
+        action: PolicyAction,
+    },
+    /// Start the MCP server so AI agents can ask who understands what.
+    Mcp {
+        /// Serve over Streamable HTTP instead of stdio.
+        #[arg(long)]
+        http: bool,
+    },
+    /// Install or run AI-agent hooks (claude-code, cursor, copilot, codex).
+    Hook {
+        /// Agent name.
+        agent: String,
+        /// Hook event (post-edit, stop) or `install`.
+        #[arg(long, default_value = "install")]
+        event: String,
+    },
+    /// Show how the scoring model behaves on a few example signals (works today).
+    Demo,
+}
+
+#[derive(Subcommand)]
+enum PolicyAction {
+    /// Check `.fogline.yml` against the schema.
+    Validate,
+    /// Print the resolved policy for a path and where each value came from.
+    Explain {
+        /// Path to explain.
+        #[arg(default_value = ".")]
+        path: String,
+    },
+    /// Show which past pull requests this policy would have gated.
+    Simulate {
+        /// Days of history to replay.
+        #[arg(long, default_value_t = 30)]
+        days: u32,
+    },
+}
+
+fn main() -> ExitCode {
+    match Cli::parse().command {
+        Command::Demo => {
+            demo();
+            ExitCode::SUCCESS
+        }
+        Command::Scan { .. } => coming("fogline scan", "P1-07"),
+        Command::Map { .. } => coming("fogline map", "P1-07"),
+        Command::Brief { .. } => coming("fogline brief", "P2-03"),
+        Command::Check => coming("fogline check", "P2-04"),
+        Command::Policy { .. } => coming("fogline policy", "P1-07"),
+        Command::Mcp { .. } => coming("fogline mcp", "P3-06"),
+        Command::Hook { .. } => coming("fogline hook", "P4-01"),
+    }
+}
+
+fn coming(command: &str, task: &str) -> ExitCode {
+    eprintln!(
+        "{command} is not implemented yet (roadmap task {task}).\n\
+         Follow progress or help build it: https://github.com/MafdyADaoud/fogline"
+    );
+    ExitCode::from(2)
+}
+
+fn demo() {
+    let policy = ScoringPolicy::default();
+    let size = 1_000;
+    let cases: [(&str, Vec<Signal>); 4] = [
+        ("Approved 10 AI-written PRs, no comments", vec![sig(SignalKind::ApproveOnly, 5.0, 0); 10]),
+        (
+            "Accepted 5 agent sessions into the module",
+            vec![sig(SignalKind::AuthoredAiAccepted, 5.0, 0); 5],
+        ),
+        (
+            "2 substantive reviews + 1 explain-back",
+            vec![
+                sig(SignalKind::ReviewSubstantive, 10.0, 0),
+                sig(SignalKind::ReviewSubstantive, 20.0, 0),
+                sig(SignalKind::ExplainBack, 3.0, 0),
+            ],
+        ),
+        (
+            "Wrote it by hand a year ago; 70% rewritten since",
+            vec![sig(SignalKind::AuthoredHuman, 365.0, 700); 3],
+        ),
+    ];
+
+    println!(
+        "Fogline scoring demo (Balanced preset, expert threshold {:.2})\n",
+        policy.expert_threshold
+    );
+    println!("{:<50} {:>6}  understands?", "Example", "score");
+    for (label, signals) in cases {
+        let s = score(evidence(&signals, size, &policy), policy.tau);
+        let verdict = if s >= policy.expert_threshold { "yes" } else { "no" };
+        println!("{label:<50} {s:>6.2}  {verdict}");
+    }
+    println!("\nAuthorship is not understanding. Engagement is.");
+}
+
+fn sig(kind: SignalKind, age_days: f64, lines_changed_since: u64) -> Signal {
+    Signal { kind, quality: 1.0, age_days, lines_changed_since }
+}
