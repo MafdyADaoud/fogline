@@ -293,3 +293,37 @@ fn custom_note_adapter_attributes_when_git_ai_note_does_not_match() {
     assert_eq!(commits[0].human_lines, 0);
     assert_eq!(commits[0].unknown_lines, 1);
 }
+
+#[test]
+fn merge_commits_do_not_double_count_branch_lines() {
+    let repo = TempRepo::new("merge-commit");
+    let p = &repo.path;
+    run_git(p, &["init", "-b", "main", "--quiet"]);
+    let git = |args: &[&str]| {
+        let mut full = vec!["-c", "user.name=Ana", "-c", "user.email=ana@example.com"];
+        full.extend_from_slice(args);
+        run_git(p, &full)
+    };
+    fs::write(p.join("a.txt"), "one\ntwo\n").expect("write a.txt");
+    git(&["add", "."]);
+    git(&["commit", "--quiet", "-m", "base"]);
+    git(&["checkout", "--quiet", "-b", "feature"]);
+    fs::write(p.join("b.txt"), "x\ny\nz\n").expect("write b.txt");
+    git(&["add", "."]);
+    git(&["commit", "--quiet", "-m", "feature work"]);
+    git(&["checkout", "--quiet", "main"]);
+    fs::write(p.join("c.txt"), "main\n").expect("write c.txt");
+    git(&["add", "."]);
+    git(&["commit", "--quiet", "-m", "main work"]);
+    git(&["merge", "--quiet", "--no-ff", "-m", "merge feature", "feature"]);
+
+    let commits = walk_history(p, &WalkOptions::default()).expect("walk history");
+    assert_eq!(commits.len(), 4, "base, feature, main and merge commits");
+
+    let merge = commits.iter().find(|c| c.message.starts_with("merge feature")).expect("merge");
+    assert!(merge.files.is_empty(), "merge commit must not re-count branch changes");
+    assert_eq!(merge.unknown_lines + merge.ai_lines + merge.human_lines, 0);
+
+    let total: u64 = commits.iter().map(|c| c.unknown_lines + c.ai_lines + c.human_lines).sum();
+    assert_eq!(total, 2 + 3 + 1, "every added line counted exactly once");
+}

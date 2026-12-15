@@ -55,7 +55,8 @@ pub struct CommitStats {
     pub committed_at: i64,
     /// Full commit message.
     pub message: String,
-    /// Per-file stats for this commit.
+    /// Per-file stats for this commit. Always empty for merge commits, whose changes are already
+    /// counted on the commits being merged.
     pub files: Vec<FileStat>,
     /// Total AI-attributed added lines across all files.
     pub ai_lines: u64,
@@ -151,7 +152,11 @@ pub fn walk_history_with_adapters(
         let author_email = author.email.to_str_lossy().into_owned();
         let message = commit.message_raw_sloppy().to_str_lossy().into_owned();
 
-        let raw_files = diff_commit_files(&repo, &commit)?;
+        // A merge commit's diff against its first parent re-applies every change from the merged
+        // branch. Those lines are already counted on the branch's own commits, so counting them
+        // again would double the totals and credit the whole branch to whoever merged it.
+        let is_merge = commit.parent_ids().nth(1).is_some();
+        let raw_files = if is_merge { Vec::new() } else { diff_commit_files(&repo, &commit)? };
         let note_body = notes_tree
             .as_ref()
             .and_then(|tree| read_note_for_commit(&repo, tree, &sha).transpose())
