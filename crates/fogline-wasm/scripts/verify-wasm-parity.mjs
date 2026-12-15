@@ -101,9 +101,11 @@ const suites = {
         {
           member_id: "alice@example.com",
           signals: [
+            // Alice is src/payments' only author, so her own later commits don't fade her
+            // evidence (#75). Keep in sync with golden_fixtures.rs and parity.rs until #63.
             sig("authored_human", 1.0, 1.0, 0),
-            sig("authored_human", 1.0, 2.0, 2),
-            sig("authored_human", 1.0, 3.0, 4),
+            sig("authored_human", 1.0, 2.0, 0),
+            sig("authored_human", 1.0, 3.0, 0),
           ],
         },
       ],
