@@ -86,26 +86,28 @@ Here is Fogline scanning its own repository:
 
 ```text
 Fogline scan report: fogline
-Commits scanned: 24 | Lines added: 17319 (AI: 9723, Human: 0, Unknown: 7596)
-AI share: 56.1%
-Understanding coverage: 0.0% (0/3 critical modules covered) | Critical modules: 3 | Total debt: 8.87
+Commits scanned: 29 | Lines added: 18603 (AI: 11007, Human: 0, Unknown: 7596)
+AI share: 59.2%
+Understanding coverage: 0.0% (0/3 critical modules covered) | Critical modules: 3 | Total debt: 8.53
 
 Module                           Lang         Crit  Experts   Best score  AI share    Debt
-crates/fogline-store             rust        0.50*      0/2  0.20 / 0.60     98.3%    1.98
-crates/fogline-core              rust        0.50*      0/2  0.23 / 0.60     65.1%    1.65
-crates/fogline-cli               rust        0.36       0/2  0.28 / 0.60     90.7%    1.38
-crates/fogline-git               rust        0.31       0/2  0.11 / 0.60     85.2%    1.13
-crates/fogline-parse             rust        0.28       0/2  0.08 / 0.60     97.6%    1.12
-crates/fogline-core/src/policy   rust        0.50*      0/2  0.28 / 0.60      0.5%    1.01
+crates/fogline-store             rust        0.50*      0/2  0.36 / 0.60     98.5%    1.99
+crates/fogline-core              rust        0.50*      0/2  0.38 / 0.60     67.0%    1.67
+crates/fogline-cli               rust        0.33       0/2  0.46 / 0.60     91.9%    1.28
+crates/fogline-core/src/policy   rust        0.50*      0/2  0.35 / 0.60     20.4%    1.20
+crates/fogline-git               rust        0.26       0/2  0.23 / 0.60     85.3%    0.96
+crates/fogline-parse             rust        0.24       0/2  0.21 / 0.60     97.6%    0.95
 ...
 
 * = critical module (criticality >= 0.50 or listed in critical_paths)
 Best score = the highest understanding score anyone has on the module, against the expert threshold.
 
 No verified experts yet. History can't prove understanding on its own; explain-backs arrive in Phase 2.
+
+Next: run `fogline map . --months 0` to see this as a fog-of-war map.
 ```
 
-That last line is expected on a first scan. Commits alone are weak evidence of understanding, so **Best score** shows how close each module is to having an expert (0.60), without naming anyone. Reviews, explain-backs and teach-backs (Phase 2) are what turn the fog into clear ground. Scan results stay on your machine in `.fogline/fogline.db`, which Fogline keeps out of git.
+The "No verified experts yet" line is expected on a first scan. Commits alone are weak evidence of understanding, so **Best score** shows how close each module is to having an expert (0.60), without naming anyone. Reviews, explain-backs and teach-backs (Phase 2) are what turn the fog into clear ground. Scan results stay on your machine in `.fogline/fogline.db`, which Fogline keeps out of git.
 
 <details>
 <summary><b>Check the signature</b></summary>
