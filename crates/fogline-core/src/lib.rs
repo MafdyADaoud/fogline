@@ -18,12 +18,14 @@ pub mod score;
 pub mod signal;
 
 pub use policy::{
-    OrgFloor, Policy, PolicyError, PolicyLayer, PolicySource, Preset, ResolvedPolicy,
-    ScoringConfig, ScoringPolicy, VisibilityLevel, policy_json_schema, policy_layer_json_schema,
-    resolve_policy,
+    CriticalityWeights, OrgFloor, Policy, PolicyError, PolicyLayer, PolicySource, Preset,
+    ResolvedPolicy, ScoringConfig, ScoringPolicy, VisibilityLevel, policy_json_schema,
+    policy_layer_json_schema, resolve_policy,
 };
 pub use score::{
-    change_decay, comprehension_debt, evidence, evidence_with_config, score, time_decay,
+    CriticalityInputs, MemberSignals, ModuleInput, ModuleScoreReport, RepoScoreReport,
+    change_decay, comprehension_debt, count_experts, criticality, evaluate_module, evaluate_repo,
+    evidence, evidence_with_config, is_critical, is_expert, member_score, score, time_decay,
     understanding_coverage,
 };
 pub use signal::{Signal, SignalKind};

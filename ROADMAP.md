@@ -33,7 +33,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
   - Correct attribution on all fixtures; unknown lines stay `unknown`
 - [x] **P1-04** `fogline-parse`: tree-sitter for Rust, TypeScript/JavaScript, Python, C#, Go, Java; module detection; fan-in from imports
   - Module boundaries match the fixtures' expected lists
-- [ ] **P1-05** Scoring engine (formulas 1–6)
+- [x] **P1-05** Scoring engine (formulas 1–6)
   - Property tests from "Scoring engine" pass; golden tests on fixtures
 - [x] **P1-06** `fogline-store` SQLite schema and migrations for local mode
   - Re-running a scan is idempotent

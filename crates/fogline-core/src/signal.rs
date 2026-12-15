@@ -88,7 +88,7 @@ impl SignalKind {
 }
 
 /// One piece of evidence that a person engaged with a module.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Signal {
     /// What kind of engagement this was.
     pub kind: SignalKind,
