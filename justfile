@@ -24,3 +24,7 @@ wasm:
 # Licences, bans and advisories
 deny:
     cargo deny check
+
+# Record the README demo GIF with VHS (needs `vhs` and a release build of fogline on PATH)
+gif:
+    vhs docs/assets/quickstart.tape

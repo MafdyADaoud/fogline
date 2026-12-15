@@ -394,27 +394,27 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
 
 ### Phase 1 · Core engine and CLI (weeks 4–8)
 
-- [ ] **P1-01** Workspace scaffold and CI
+- [x] **P1-01** Workspace scaffold and CI
   - `cargo fmt --check`, `clippy -D warnings`, tests, `cargo audit`, `cargo deny` all run on every PR
   - Release workflow builds signed binaries for Linux, macOS and Windows
-- [ ] **P1-02** Policy model in `fogline-core`: types, presets, cascade resolver, floors, provenance
+- [x] **P1-02** Policy model in `fogline-core`: types, presets, cascade resolver, floors, provenance
   - JSON Schema generated with `schemars` and committed; resolver has unit tests for every rule in "Configuration system"
   - Resolver rejects out-of-range values (`expert_threshold` and `critical_threshold` in (0, 1], weights ≥ 0, `tau` and `half_life_days` > 0, `min_experts` and `questions` ≥ 1), also published in the schema (#51)
   - Visibility is a strict ladder `private < lead < team < public`; privacy tests cover every level, consent and role (#51)
-- [ ] **P1-03** `fogline-git`: history walk with `gix`, per-commit file stats, Git AI notes reader, trailer parser
+- [x] **P1-03** `fogline-git`: history walk with `gix`, per-commit file stats, Git AI notes reader, trailer parser
   - Correct attribution on all fixtures; unknown lines stay `unknown`
-- [ ] **P1-04** `fogline-parse`: tree-sitter for Rust, TypeScript/JavaScript, Python, C#, Go, Java; module detection; fan-in from imports
+- [x] **P1-04** `fogline-parse`: tree-sitter for Rust, TypeScript/JavaScript, Python, C#, Go, Java; module detection; fan-in from imports
   - Module boundaries match the fixtures' expected lists
-- [ ] **P1-05** Scoring engine (formulas 1–6)
+- [x] **P1-05** Scoring engine (formulas 1–6)
   - Property tests from "Scoring engine" pass; golden tests on fixtures
-- [ ] **P1-06** `fogline-store` SQLite schema and migrations for local mode
+- [x] **P1-06** `fogline-store` SQLite schema and migrations for local mode
   - Re-running a scan is idempotent
-- [ ] **P1-07** CLI: `fogline scan`, `fogline map --html`, `fogline policy validate|explain`
+- [x] **P1-07** CLI: `fogline scan`, `fogline map --html`, `fogline policy validate|explain`
   - 20,000-commit, 5,000-file repo scans in under 60 seconds on a typical laptop (target)
   - Terminal report shows AI share, critical modules, experts per module, coverage
-- [ ] **P1-08** `fogline-wasm` build
+- [x] **P1-08** `fogline-wasm` build
   - Same scores in native and WASM on all fixtures
-- [ ] **P1-09** Public release: README with a 60-second quickstart, demo GIF, `cargo install`, Homebrew, prebuilt binaries
+- [ ] **P1-09** Public release: README with a 60-second quickstart, demo GIF, `cargo install`, prebuilt binaries (a Homebrew tap follows after the first release)
   - A fresh machine goes from install to report in under 2 minutes
 
 ### Phase 2 · PR loop with design partners (weeks 9–14)

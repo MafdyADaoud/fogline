@@ -27,7 +27,7 @@
 **AI writes code faster than your team can understand it.** Your bus factor still counts who *typed* each line, but agents typed most of them. Fogline measures who actually **understands** each part of your codebase, shows where the fog is spreading, and helps developers push it back as part of their normal work.
 
 > [!IMPORTANT]
-> Fogline is **pre-alpha and built in public.** The scoring model and the CLI skeleton exist and run today; scanning, PR briefings and the MCP server are in progress. ⭐ **Star** and 👀 **Watch** the repo to follow along, or [become a design partner](#-become-a-design-partner).
+> Fogline is **pre-alpha and built in public.** `fogline scan`, `fogline map` and `fogline policy` work today; PR briefings, self-checks and the MCP server are next. ⭐ **Star** and 👀 **Watch** the repo to follow along, or [become a design partner](#-become-a-design-partner).
 
 ## 💡 Why Fogline
 
@@ -51,12 +51,86 @@ Read more: [Comprehension debt, the hidden cost of AI-generated code](https://ad
 
 ## 🚀 Try it in 60 seconds
 
-The scoring model already runs. Install the CLI and see how Fogline tells authorship from understanding:
+Install Fogline, then scan any git repository you have checked out.
+
+**1. Install.** Download the binary for your platform from the [v0.1.0 release](https://github.com/MafdyADaoud/fogline/releases/tag/v0.1.0) and check it:
 
 ```bash
-cargo install --git https://github.com/MafdyADaoud/fogline fogline
-fogline demo
+# Linux (static binary; on Arm use aarch64-unknown-linux-musl)
+target=x86_64-unknown-linux-musl
+# macOS: target=aarch64-apple-darwin (Apple silicon) or x86_64-apple-darwin (Intel)
+base=https://github.com/MafdyADaoud/fogline/releases/download/v0.1.0
+curl -fsSLO "$base/fogline-v0.1.0-$target.tar.gz"
+curl -fsSLO "$base/SHA256SUMS.txt"
+shasum -a 256 --check --ignore-missing SHA256SUMS.txt
+tar xzf "fogline-v0.1.0-$target.tar.gz" && sudo mv fogline /usr/local/bin/
 ```
+
+On Windows, download `fogline-v0.1.0-x86_64-pc-windows-msvc.zip` from the same page, unzip it and put `fogline.exe` on your `PATH`.
+
+Or build it with Cargo (Rust 1.94 or newer; compiling takes a few minutes):
+
+```bash
+cargo install fogline-cli
+```
+
+**2. Scan and map.**
+
+```bash
+cd your-repo
+fogline scan        # AI share, critical modules and experts per module
+fogline map         # writes fogline-map.html, the fog-of-war map
+```
+
+Here is Fogline scanning its own repository:
+
+```text
+Fogline scan report: fogline
+Commits scanned: 24 | Lines added: 17319 (AI: 9723, Human: 0, Unknown: 7596)
+AI share: 56.1%
+Understanding coverage: 0.0% (0/3 critical modules covered) | Critical modules: 3 | Total debt: 8.87
+
+Module                           Lang         Crit  Experts   Best score  AI share    Debt
+crates/fogline-store             rust        0.50*      0/2  0.20 / 0.60     98.3%    1.98
+crates/fogline-core              rust        0.50*      0/2  0.23 / 0.60     65.1%    1.65
+crates/fogline-cli               rust        0.36       0/2  0.28 / 0.60     90.7%    1.38
+crates/fogline-git               rust        0.31       0/2  0.11 / 0.60     85.2%    1.13
+crates/fogline-parse             rust        0.28       0/2  0.08 / 0.60     97.6%    1.12
+crates/fogline-core/src/policy   rust        0.50*      0/2  0.28 / 0.60      0.5%    1.01
+...
+
+* = critical module (criticality >= 0.50 or listed in critical_paths)
+Best score = the highest understanding score anyone has on the module, against the expert threshold.
+
+No verified experts yet. History can't prove understanding on its own; explain-backs arrive in Phase 2.
+```
+
+That last line is expected on a first scan. Commits alone are weak evidence of understanding, so **Best score** shows how close each module is to having an expert (0.60), without naming anyone. Reviews, explain-backs and teach-backs (Phase 2) are what turn the fog into clear ground. Scan results stay on your machine in `.fogline/fogline.db`, which Fogline keeps out of git.
+
+<details>
+<summary><b>Check the signature</b></summary>
+
+<br>
+
+Every release file is signed with keyless [Cosign](https://docs.sigstore.dev/) and has a GitHub build attestation. A CycloneDX SBOM (`fogline-v0.1.0-sbom.cdx.json`) ships with each release.
+
+```bash
+cosign verify-blob SHA256SUMS.txt \
+  --signature SHA256SUMS.txt.sig --certificate SHA256SUMS.txt.pem \
+  --certificate-identity-regexp '^https://github.com/MafdyADaoud/fogline/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+gh attestation verify "fogline-v0.1.0-$target.tar.gz" --repo MafdyADaoud/fogline
+```
+
+</details>
+
+<details>
+<summary><b>See the scoring model on its own</b></summary>
+
+<br>
+
+`fogline demo` shows how Fogline tells authorship from understanding:
 
 ```text
 Fogline scoring demo (Balanced preset, expert threshold 0.60)
@@ -69,31 +143,6 @@ Wrote it by hand a year ago; 70% rewritten since     0.03  no
 
 Authorship is not understanding. Engagement is.
 ```
-
-<details>
-<summary><b>🚧 Coming next: <code>fogline scan</code> (preview of the planned output)</b></summary>
-
-<br>
-
-```text
-$ fogline scan --months 12
-
-Repository        acme/payments-api
-History read      12 months, 4,812 commits
-AI-written lines  58% (Git AI notes + Co-authored-by trailers)
-
-Critical modules  14
-Understanding Coverage  43%   (6 of 14 have ≥ 2 people who understand them)
-
-Highest comprehension debt
-  src/billing/**        1 expert    AI share 81%   debt 1.62
-  src/auth/session/**   0 experts   AI share 64%   debt 1.58  ← nobody understands this
-  src/ledger/**         1 expert    AI share 47%   debt 1.21
-
-Open the map:  fogline map --out fogline-map.html
-```
-
-*Illustrative output. The numbers are an example, not a real repository.*
 
 </details>
 
@@ -296,11 +345,13 @@ timeline
 ```
 
 - [x] Scoring model with property tests (`fogline-core`)
-- [x] CLI skeleton and `fogline demo`
-- [ ] `fogline scan` with Git AI notes and trailer attribution
+- [x] `fogline scan` with Git AI notes and trailer attribution
+- [x] Fog-of-war map (`fogline map`, static HTML)
+- [x] Team policy in `.fogline.yml` (`fogline policy validate|explain`)
+- [x] Prebuilt, signed binaries (v0.1.0)
 - [ ] PR briefings and private self-checks (GitHub)
 - [ ] MCP server
-- [ ] Fog-of-war map
+- [ ] Interactive map UI
 
 See [ROADMAP.md](ROADMAP.md) for every task and its acceptance criteria.
 
