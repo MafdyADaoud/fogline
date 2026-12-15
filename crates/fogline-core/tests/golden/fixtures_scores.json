@@ -1,0 +1,167 @@
+{
+  "git_ai_notes": {
+    "modules": [
+      {
+        "root_path": "src/calc.rs",
+        "criticality": 0.08000000000000002,
+        "is_critical": false,
+        "experts": 0,
+        "comprehension_debt": 0.2666666666666667,
+        "member_scores": {
+          "bob@example.com": 0.21177581587001892
+        }
+      },
+      {
+        "root_path": "src/fmt.rs",
+        "criticality": 0.04000000000000001,
+        "is_critical": false,
+        "experts": 0,
+        "comprehension_debt": 0.16000000000000003,
+        "member_scores": {
+          "carol@example.com": 0.07172253271768492
+        }
+      }
+    ],
+    "understanding_coverage": null,
+    "total_debt": 0.42666666666666675
+  },
+  "ai_trailers": {
+    "modules": [
+      {
+        "root_path": "src/retry.rs",
+        "criticality": 0.0,
+        "is_critical": false,
+        "experts": 0,
+        "comprehension_debt": 0.0,
+        "member_scores": {
+          "bob@example.com": 0.0711923446796191
+        }
+      },
+      {
+        "root_path": "src/metrics.rs",
+        "criticality": 0.0,
+        "is_critical": false,
+        "experts": 0,
+        "comprehension_debt": 0.0,
+        "member_scores": {
+          "carol@example.com": 0.07172253271768492
+        }
+      }
+    ],
+    "understanding_coverage": null,
+    "total_debt": 0.0
+  },
+  "single_expert_critical": {
+    "modules": [
+      {
+        "root_path": "src/payments",
+        "criticality": 0.62,
+        "is_critical": true,
+        "experts": 1,
+        "comprehension_debt": 0.62,
+        "member_scores": {
+          "alice@example.com": 0.7355623013607726
+        }
+      },
+      {
+        "root_path": "src/auth",
+        "criticality": 0.5,
+        "is_critical": true,
+        "experts": 2,
+        "comprehension_debt": 0.0,
+        "member_scores": {
+          "alice@example.com": 0.7236866506366983,
+          "bob@example.com": 0.6104299363901641
+        }
+      },
+      {
+        "root_path": "src/app",
+        "criticality": 0.08000000000000002,
+        "is_critical": false,
+        "experts": 0,
+        "comprehension_debt": 0.16000000000000003,
+        "member_scores": {
+          "alice@example.com": 0.3865030487107065
+        }
+      },
+      {
+        "root_path": "src/util",
+        "criticality": 0.0,
+        "is_critical": false,
+        "experts": 0,
+        "comprehension_debt": 0.0,
+        "member_scores": {
+          "alice@example.com": 0.3865030487107065
+        }
+      }
+    ],
+    "understanding_coverage": 0.5,
+    "total_debt": 0.78
+  },
+  "multi_language": {
+    "modules": [
+      {
+        "root_path": "services/billing",
+        "criticality": 0.0,
+        "is_critical": false,
+        "experts": 0,
+        "comprehension_debt": 0.0,
+        "member_scores": {
+          "alice@example.com": 0.3911382040881505
+        }
+      },
+      {
+        "root_path": "apps/web",
+        "criticality": 0.0,
+        "is_critical": false,
+        "experts": 0,
+        "comprehension_debt": 0.0,
+        "member_scores": {
+          "alice@example.com": 0.3911382040881505
+        }
+      },
+      {
+        "root_path": "ml/ranker",
+        "criticality": 0.0,
+        "is_critical": false,
+        "experts": 0,
+        "comprehension_debt": 0.0,
+        "member_scores": {
+          "alice@example.com": 0.3911382040881505
+        }
+      },
+      {
+        "root_path": "cmd/gateway",
+        "criticality": 0.0,
+        "is_critical": false,
+        "experts": 0,
+        "comprehension_debt": 0.0,
+        "member_scores": {
+          "bob@example.com": 0.3911382040881505
+        }
+      },
+      {
+        "root_path": "services/ledger",
+        "criticality": 0.0,
+        "is_critical": false,
+        "experts": 0,
+        "comprehension_debt": 0.0,
+        "member_scores": {
+          "bob@example.com": 0.3911382040881505
+        }
+      },
+      {
+        "root_path": "services/notify",
+        "criticality": 0.0,
+        "is_critical": false,
+        "experts": 0,
+        "comprehension_debt": 0.0,
+        "member_scores": {
+          "bob@example.com": 0.3911382040881505
+        }
+      }
+    ],
+    "understanding_coverage": null,
+    "total_debt": 0.0
+  }
+}

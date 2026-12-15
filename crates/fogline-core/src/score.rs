@@ -1,6 +1,11 @@
 //! The scoring model. Formulas are documented in `docs/PLAN.md` ("Scoring engine").
 
-use crate::{ScoringConfig, ScoringPolicy, Signal, SignalKind};
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::{CriticalityWeights, ScoringConfig, ScoringPolicy, Signal, SignalKind};
 
 /// Forgetting: weight left after `age_days` with the given half-life.
 #[must_use]
@@ -86,6 +91,146 @@ pub fn understanding_coverage(
 pub fn comprehension_debt(criticality: f64, experts: u32, min_experts: u32, ai_share: f64) -> f64 {
     let missing = f64::from(min_experts.saturating_sub(experts));
     criticality.clamp(0.0, 1.0) * missing * (1.0 + ai_share.clamp(0.0, 1.0))
+}
+
+/// Whether a person's understanding score qualifies them as an expert (Formula 3).
+#[must_use]
+pub fn is_expert(member_score: f64, expert_threshold: f64) -> bool {
+    member_score >= expert_threshold
+}
+
+/// Count how many members meet or exceed `expert_threshold` (Formula 3).
+#[must_use]
+pub fn count_experts(member_scores: &[f64], expert_threshold: f64) -> u32 {
+    #[allow(clippy::cast_possible_truncation)]
+    let count = member_scores.iter().filter(|&&s| is_expert(s, expert_threshold)).count() as u32;
+    count
+}
+
+/// Normalized inputs for computing module criticality (Formula 4).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct CriticalityInputs {
+    /// Normalized code churn in `0.0..=1.0`.
+    pub churn: f64,
+    /// Normalized incident rate in `0.0..=1.0`.
+    pub incidents: f64,
+    /// Normalized import fan-in in `0.0..=1.0`.
+    pub fanin: f64,
+    /// Optional manual criticality boost (for example from config overrides).
+    pub override_boost: f64,
+}
+
+/// Compute module criticality in `0.0..=1.0` from normalized inputs and policy weights (Formula 4).
+#[must_use]
+pub fn criticality(inputs: CriticalityInputs, weights: &CriticalityWeights) -> f64 {
+    let raw = weights.churn * inputs.churn.max(0.0)
+        + weights.incidents * inputs.incidents.max(0.0)
+        + weights.fanin * inputs.fanin.max(0.0)
+        + inputs.override_boost;
+    raw.clamp(0.0, 1.0)
+}
+
+/// Whether a module is critical (`criticality >= 0.5` or explicitly listed in policy).
+#[must_use]
+pub fn is_critical(criticality_score: f64, listed_in_config: bool) -> bool {
+    listed_in_config || criticality_score >= 0.5
+}
+
+/// Compute one member's understanding score on a module under `config` (Formulas 1 and 2).
+#[must_use]
+pub fn member_score(signals: &[Signal], module_size_lines: u64, config: &ScoringConfig) -> f64 {
+    score(evidence_with_config(signals, module_size_lines, config), config.tau)
+}
+
+/// Signals recorded for one member on a module.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemberSignals {
+    /// Member identifier (email or canonical member ID).
+    pub member_id: String,
+    /// Signals recorded for this member on the module.
+    pub signals: Vec<Signal>,
+}
+
+/// Pure input describing one module for end-to-end scoring.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModuleInput {
+    /// Repository-relative module root path.
+    pub root_path: String,
+    /// Total source lines in the module.
+    pub line_count: u64,
+    /// Share of AI-written lines in `0.0..=1.0`.
+    pub ai_share: f64,
+    /// Normalized criticality inputs.
+    pub criticality_inputs: CriticalityInputs,
+    /// Whether this module matches `scoring.critical_paths` in policy.
+    pub listed_critical: bool,
+    /// Per-member signals touching this module.
+    pub member_signals: Vec<MemberSignals>,
+}
+
+/// Computed scores, criticality, expert count and comprehension debt for one module.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModuleScoreReport {
+    /// Repository-relative module root path.
+    pub root_path: String,
+    /// Computed criticality score in `0.0..=1.0`.
+    pub criticality: f64,
+    /// Whether the module is critical.
+    pub is_critical: bool,
+    /// Number of experts (`score >= config.expert_threshold`).
+    pub experts: u32,
+    /// Module comprehension debt (Formula 6).
+    pub comprehension_debt: f64,
+    /// Deterministic map of member ID to understanding score.
+    pub member_scores: BTreeMap<String, f64>,
+}
+
+/// Repository-wide scoring summary across all modules (Formulas 1–6).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RepoScoreReport {
+    /// Per-module reports in input order.
+    pub modules: Vec<ModuleScoreReport>,
+    /// Share of critical modules with at least `min_experts` experts (Formula 5).
+    pub understanding_coverage: Option<f64>,
+    /// Sum of comprehension debt across all modules.
+    pub total_debt: f64,
+}
+
+/// Evaluate all formulas (1–4, 6) for a single module under `config`.
+#[must_use]
+pub fn evaluate_module(input: &ModuleInput, config: &ScoringConfig) -> ModuleScoreReport {
+    let mut member_scores = BTreeMap::new();
+    for entry in &input.member_signals {
+        let s = member_score(&entry.signals, input.line_count, config);
+        member_scores.insert(entry.member_id.clone(), s);
+    }
+    let scores_vec: Vec<f64> = member_scores.values().copied().collect();
+    let experts = count_experts(&scores_vec, config.expert_threshold);
+    let crit = criticality(input.criticality_inputs, &config.criticality_weights);
+    let critical = is_critical(crit, input.listed_critical);
+    let debt = comprehension_debt(crit, experts, config.min_experts, input.ai_share);
+
+    ModuleScoreReport {
+        root_path: input.root_path.clone(),
+        criticality: crit,
+        is_critical: critical,
+        experts,
+        comprehension_debt: debt,
+        member_scores,
+    }
+}
+
+/// Evaluate formulas 1–6 across all modules in a repository under `config`.
+#[must_use]
+pub fn evaluate_repo(inputs: &[ModuleInput], config: &ScoringConfig) -> RepoScoreReport {
+    let modules: Vec<ModuleScoreReport> =
+        inputs.iter().map(|m| evaluate_module(m, config)).collect();
+    let critical_experts: Vec<u32> =
+        modules.iter().filter(|m| m.is_critical).map(|m| m.experts).collect();
+    let uc = understanding_coverage(&critical_experts, config.min_experts);
+    let total_debt = modules.iter().map(|m| m.comprehension_debt).sum();
+
+    RepoScoreReport { modules, understanding_coverage: uc, total_debt }
 }
 
 #[cfg(test)]
