@@ -118,6 +118,23 @@ fn demo_and_policy_validate_explain_work_on_repo_policy() {
 }
 
 #[test]
+fn policy_validate_reports_out_of_range_values() {
+    let tmp = TempDir::new("range-policy");
+    let file = tmp.path.join(".fogline.yml");
+    fs::write(&file, "version: 1\nscoring:\n  expert_threshold: 1.5\n").expect("write policy");
+    let out = Command::new(fogline_bin())
+        .args(["policy", "validate", "--file"])
+        .arg(&file)
+        .output()
+        .expect("run policy validate on out-of-range file");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("scoring.expert_threshold"), "stderr: {stderr}");
+    assert!(stderr.contains("1.5"), "stderr: {stderr}");
+    assert!(stderr.contains("at most 1"), "stderr: {stderr}");
+}
+
+#[test]
 fn default_scan_database_is_ignored_by_git() {
     // Privacy: the local database holds per-member emails and scores and must never be
     // committed by accident.

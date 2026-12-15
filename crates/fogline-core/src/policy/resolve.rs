@@ -6,6 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::floor::{OrgFloor, PolicyError};
+use super::ranges::check_ranges;
 use super::types::{Policy, PolicyLayer, Preset};
 use crate::SignalKind;
 
@@ -68,12 +69,14 @@ impl ResolvedPolicy {
 /// 3. Maps (`llm.models`, `scoring.weights`, `scoring.criticality_weights`) merge key by key.
 /// 4. Lists replace unless using the `_add` suffix (`gates_add`, `critical_paths_add`,
 ///    `types_add`, `working_week_add`), which appends.
-/// 5. Validate against `floor` last, rejecting any violation with a message naming the floor.
+/// 5. Check value ranges (for example `expert_threshold` in `(0, 1]`, `tau > 0`).
+/// 6. Validate against `floor` last, rejecting any violation with a message naming the floor.
 ///
 /// # Errors
 ///
 /// Returns [`PolicyError::UnsupportedVersion`] if a layer sets `version != 1`,
-/// [`PolicyError::InvalidLayerOrder`] if layers are not in non-decreasing specificity order, or
+/// [`PolicyError::InvalidLayerOrder`] if layers are not in non-decreasing specificity order,
+/// [`PolicyError::OutOfRange`] if a resolved value is outside its allowed range, or
 /// [`PolicyError::FloorViolation`] if any value relaxes `floor`.
 pub fn resolve_policy(
     preset: Preset,
@@ -96,6 +99,8 @@ pub fn resolve_policy(
         prev_source = Some(source);
         apply_layer(&mut policy, &mut provenance, source, layer)?;
     }
+
+    check_ranges(&policy, &provenance)?;
 
     if let Some(org_floor) = floor {
         org_floor.check_policy(&policy, &provenance)?;

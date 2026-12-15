@@ -499,3 +499,165 @@ fn scoring_config_without_critical_threshold_still_parses() {
     let config: super::ScoringConfig = serde_json::from_value(json).expect("parse older config");
     assert!((config.critical_threshold - 0.5).abs() < f64::EPSILON);
 }
+
+fn scoring_layer(scoring: ScoringLayer) -> PolicyLayer {
+    PolicyLayer { scoring: Some(scoring), ..Default::default() }
+}
+
+fn out_of_range_cases() -> Vec<(&'static str, PolicyLayer)> {
+    let weights = |w: f64| ScoringLayer {
+        weights: Some(BTreeMap::from([(SignalKind::AuthoredHuman, w)])),
+        ..Default::default()
+    };
+    vec![
+        (
+            "scoring.expert_threshold",
+            scoring_layer(ScoringLayer { expert_threshold: Some(0.0), ..Default::default() }),
+        ),
+        (
+            "scoring.expert_threshold",
+            scoring_layer(ScoringLayer { expert_threshold: Some(1.01), ..Default::default() }),
+        ),
+        (
+            "scoring.expert_threshold",
+            scoring_layer(ScoringLayer { expert_threshold: Some(f64::NAN), ..Default::default() }),
+        ),
+        (
+            "scoring.critical_threshold",
+            scoring_layer(ScoringLayer { critical_threshold: Some(0.0), ..Default::default() }),
+        ),
+        (
+            "scoring.critical_threshold",
+            scoring_layer(ScoringLayer { critical_threshold: Some(1.2), ..Default::default() }),
+        ),
+        ("scoring.tau", scoring_layer(ScoringLayer { tau: Some(0.0), ..Default::default() })),
+        ("scoring.tau", scoring_layer(ScoringLayer { tau: Some(-1.0), ..Default::default() })),
+        (
+            "scoring.tau",
+            scoring_layer(ScoringLayer { tau: Some(f64::INFINITY), ..Default::default() }),
+        ),
+        (
+            "scoring.half_life_days",
+            scoring_layer(ScoringLayer { half_life_days: Some(0.0), ..Default::default() }),
+        ),
+        (
+            "scoring.min_experts",
+            scoring_layer(ScoringLayer { min_experts: Some(0), ..Default::default() }),
+        ),
+        ("scoring.weights.authored_human", scoring_layer(weights(-0.1))),
+        ("scoring.weights.authored_human", scoring_layer(weights(f64::NAN))),
+        (
+            "scoring.criticality_weights.fanin",
+            scoring_layer(ScoringLayer {
+                criticality_weights: Some(CriticalityWeightsLayer {
+                    fanin: Some(-0.2),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+        ),
+        (
+            "selfcheck.questions",
+            PolicyLayer {
+                selfcheck: Some(SelfCheckLayer { questions: Some(0), ..Default::default() }),
+                ..Default::default()
+            },
+        ),
+    ]
+}
+
+#[test]
+fn out_of_range_values_are_rejected_and_named() {
+    for (expected_key, layer) in out_of_range_cases() {
+        let err = resolve_policy(Preset::Balanced, &[(PolicySource::Repo, layer)], None)
+            .expect_err("out-of-range value must be rejected");
+        match &err {
+            PolicyError::OutOfRange { key, layer, .. } => {
+                assert_eq!(key, expected_key);
+                assert_eq!(layer, &PolicySource::Repo);
+            }
+            other => panic!("expected OutOfRange for {expected_key}, got {other:?}"),
+        }
+        let message = err.to_string();
+        assert!(message.contains(expected_key), "{message}");
+        assert!(message.contains("set by repo"), "{message}");
+    }
+}
+
+#[test]
+fn values_at_the_edge_of_their_range_are_accepted() {
+    let layer = PolicyLayer {
+        scoring: Some(ScoringLayer {
+            expert_threshold: Some(1.0),
+            critical_threshold: Some(1.0),
+            tau: Some(0.001),
+            half_life_days: Some(0.5),
+            min_experts: Some(1),
+            weights: Some(BTreeMap::from([(SignalKind::AuthoredHuman, 0.0)])),
+            criticality_weights: Some(CriticalityWeightsLayer {
+                churn: Some(0.0),
+                incidents: Some(0.0),
+                fanin: Some(0.0),
+            }),
+            ..Default::default()
+        }),
+        selfcheck: Some(SelfCheckLayer { questions: Some(1), ..Default::default() }),
+        ..Default::default()
+    };
+    resolve_policy(Preset::Balanced, &[(PolicySource::Repo, layer)], None)
+        .expect("edge values are in range");
+}
+
+#[test]
+fn every_preset_is_in_range() {
+    for preset in [Preset::Startup, Preset::Balanced, Preset::Regulated] {
+        resolve_policy(preset, &[], None).expect("preset values are in range");
+    }
+}
+
+#[test]
+fn json_schema_publishes_the_ranges() {
+    let schema = serde_json::to_value(super::policy_layer_json_schema()).expect("schema json");
+    let scoring = &schema["definitions"]["ScoringLayer"]["properties"];
+    assert_eq!(scoring["expert_threshold"]["exclusiveMinimum"], 0.0);
+    assert_eq!(scoring["expert_threshold"]["maximum"], 1.0);
+    assert_eq!(scoring["tau"]["exclusiveMinimum"], 0.0);
+    assert_eq!(scoring["half_life_days"]["exclusiveMinimum"], 0.0);
+    assert_eq!(scoring["min_experts"]["minimum"], 1.0);
+    assert_eq!(scoring["critical_threshold"]["exclusiveMinimum"], 0.0);
+    assert_eq!(scoring["critical_threshold"]["maximum"], 1.0);
+    assert_eq!(scoring["weights"]["additionalProperties"]["minimum"], 0.0);
+    let cw = &schema["definitions"]["CriticalityWeightsLayer"]["properties"];
+    assert_eq!(cw["churn"]["minimum"], 0.0);
+    let selfcheck = &schema["definitions"]["SelfCheckLayer"]["properties"];
+    assert_eq!(selfcheck["questions"]["minimum"], 1.0);
+
+    let resolved = serde_json::to_value(super::policy_json_schema()).expect("schema json");
+    let scoring = &resolved["definitions"]["ScoringConfig"]["properties"];
+    assert_eq!(scoring["expert_threshold"]["maximum"], 1.0);
+    assert_eq!(scoring["tau"]["exclusiveMinimum"], 0.0);
+}
+
+#[test]
+fn org_floor_caps_visibility_on_the_ladder() {
+    // `lead` is narrower than `team`, so a `lead` cap allows `lead` and rejects `team`.
+    let floor =
+        OrgFloor { max_individual_visibility: Some(VisibilityLevel::Lead), ..Default::default() };
+    let at = |level| PolicyLayer {
+        visibility: Some(VisibilityLayer { individual: Some(level), require_consent: None }),
+        ..Default::default()
+    };
+    resolve_policy(
+        Preset::Balanced,
+        &[(PolicySource::Repo, at(VisibilityLevel::Lead))],
+        Some(&floor),
+    )
+    .expect("lead is within a lead cap");
+    let err = resolve_policy(
+        Preset::Balanced,
+        &[(PolicySource::Repo, at(VisibilityLevel::Team))],
+        Some(&floor),
+    )
+    .expect_err("team is wider than a lead cap");
+    assert!(matches!(err, PolicyError::FloorViolation { .. }), "{err:?}");
+}

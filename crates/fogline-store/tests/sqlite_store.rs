@@ -217,11 +217,12 @@ async fn visible_scores_enforces_private_by_default_and_consent() {
     assert_eq!(private_scores.len(), 1);
     assert_eq!(private_scores[0].member_id, alice_id);
 
-    // 2. Team mode (consent always required): sees self (Alice) + consenting teammate (Bob), NOT Carol.
+    // 2. Team mode (consent always required): Bob consented only to `lead`, which is narrower
+    //    than `team` on the ladder, so Alice sees only herself. Carol never consented.
     let team_scores =
         store.visible_scores(&alice_lead, &scope, VisibilityLevel::Team).await.expect("team query");
     let team_members: Vec<&str> = team_scores.iter().map(|s| s.member_id.as_str()).collect();
-    assert_eq!(team_members, vec![alice_id.as_str(), bob_id.as_str()]);
+    assert_eq!(team_members, vec![alice_id.as_str()]);
 
     // 3. Lead mode: ordinary member Carol sees ONLY self even though Bob consented for leads.
     let carol_member = ViewerContext {
