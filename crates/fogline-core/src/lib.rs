@@ -17,8 +17,13 @@ pub mod policy;
 pub mod score;
 pub mod signal;
 
-pub use policy::ScoringPolicy;
+pub use policy::{
+    OrgFloor, Policy, PolicyError, PolicyLayer, PolicySource, Preset, ResolvedPolicy,
+    ScoringConfig, ScoringPolicy, VisibilityLevel, policy_json_schema, policy_layer_json_schema,
+    resolve_policy,
+};
 pub use score::{
-    change_decay, comprehension_debt, evidence, score, time_decay, understanding_coverage,
+    change_decay, comprehension_debt, evidence, evidence_with_config, score, time_decay,
+    understanding_coverage,
 };
 pub use signal::{Signal, SignalKind};

@@ -27,7 +27,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
 - [ ] **P1-01** Workspace scaffold and CI
   - `cargo fmt --check`, `clippy -D warnings`, tests, `cargo audit`, `cargo deny` all run on every PR
   - Release workflow builds signed binaries for Linux, macOS and Windows
-- [ ] **P1-02** Policy model in `fogline-core`: types, presets, cascade resolver, floors, provenance
+- [x] **P1-02** Policy model in `fogline-core`: types, presets, cascade resolver, floors, provenance
   - JSON Schema generated with `schemars` and committed; resolver has unit tests for every rule in "Configuration system"
 - [ ] **P1-03** `fogline-git`: history walk with `gix`, per-commit file stats, Git AI notes reader, trailer parser
   - Correct attribution on all fixtures; unknown lines stay `unknown`

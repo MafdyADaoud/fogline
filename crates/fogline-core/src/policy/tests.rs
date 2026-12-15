@@ -1,0 +1,450 @@
+use std::collections::BTreeMap;
+
+use super::types::{
+    BypassPolicy, CriticalityWeightsLayer, DataLayer, DeploymentMode, DigestCadence, GameLayer,
+    GameMode, GateCondition, GateMode, GateRule, LeaderboardMode, LlmLayer, LlmProvider,
+    NotifyChannel, NotifyLayer, Platform, QuestionType, ScoringLayer, SelfCheckLayer, StreakLayer,
+    VisibilityLayer, Weekday,
+};
+use super::{
+    OrgFloor, Policy, PolicyError, PolicyLayer, PolicySource, Preset, ScoringPolicy,
+    VisibilityLevel, resolve_policy,
+};
+use crate::{Signal, SignalKind, evidence_with_config};
+
+#[test]
+fn presets_preserve_privacy_defaults_and_distinct_scoring() {
+    for preset in [Preset::Startup, Preset::Balanced, Preset::Regulated] {
+        let p = Policy::from_preset(preset);
+        assert_eq!(p.version, 1);
+        assert_eq!(p.preset, preset);
+        assert_eq!(p.visibility.individual, VisibilityLevel::Private);
+        assert!(p.visibility.require_consent);
+        assert!(!p.data.store_snippets);
+    }
+
+    let startup = Policy::from_preset(Preset::Startup);
+    assert_eq!(startup.scoring.to_scoring_policy(), ScoringPolicy::STARTUP);
+
+    let balanced = Policy::from_preset(Preset::Balanced);
+    assert_eq!(balanced.scoring.to_scoring_policy(), ScoringPolicy::BALANCED);
+
+    let regulated = Policy::from_preset(Preset::Regulated);
+    assert_eq!(regulated.scoring.to_scoring_policy(), ScoringPolicy::REGULATED);
+    assert_eq!(regulated.gates[0].mode, GateMode::SoftBlock);
+    assert_eq!(regulated.game.leaderboards, LeaderboardMode::None);
+}
+
+#[test]
+fn cascade_order_more_specific_layer_wins_and_records_provenance() {
+    let layers = vec![
+        (
+            PolicySource::Org,
+            PolicyLayer {
+                scoring: Some(ScoringLayer {
+                    half_life_days: Some(75.0),
+                    min_experts: Some(3),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ),
+        (
+            PolicySource::Team,
+            PolicyLayer {
+                scoring: Some(ScoringLayer { half_life_days: Some(60.0), ..Default::default() }),
+                ..Default::default()
+            },
+        ),
+        (
+            PolicySource::Repo,
+            PolicyLayer {
+                scoring: Some(ScoringLayer { half_life_days: Some(45.0), ..Default::default() }),
+                ..Default::default()
+            },
+        ),
+        (
+            PolicySource::Path("src/payments/**".to_string()),
+            PolicyLayer {
+                scoring: Some(ScoringLayer { half_life_days: Some(30.0), ..Default::default() }),
+                ..Default::default()
+            },
+        ),
+    ];
+
+    let resolved = resolve_policy(Preset::Balanced, &layers, None).expect("resolve cascade");
+    assert!((resolved.policy.scoring.half_life_days - 30.0).abs() < f64::EPSILON);
+    assert_eq!(resolved.policy.scoring.min_experts, 3);
+    assert!((resolved.policy.scoring.expert_threshold - 0.6).abs() < f64::EPSILON);
+
+    assert_eq!(
+        resolved.source_of("scoring.half_life_days"),
+        Some(&PolicySource::Path("src/payments/**".to_string()))
+    );
+    assert_eq!(resolved.source_of("scoring.min_experts"), Some(&PolicySource::Org));
+    assert_eq!(
+        resolved.source_of("scoring.expert_threshold"),
+        Some(&PolicySource::Preset(Preset::Balanced))
+    );
+}
+
+#[test]
+fn out_of_order_layers_are_rejected() {
+    let layers = vec![
+        (PolicySource::Repo, PolicyLayer::default()),
+        (PolicySource::Org, PolicyLayer::default()),
+    ];
+    let err = resolve_policy(Preset::Balanced, &layers, None).expect_err("reject invalid order");
+    assert_eq!(
+        err,
+        PolicyError::InvalidLayerOrder { previous: PolicySource::Repo, current: PolicySource::Org }
+    );
+}
+
+#[test]
+fn maps_merge_key_by_key_without_dropping_siblings() {
+    let layers = vec![
+        (
+            PolicySource::Org,
+            PolicyLayer {
+                llm: Some(LlmLayer {
+                    models: Some(BTreeMap::from([("triage".to_string(), "medium".to_string())])),
+                    ..Default::default()
+                }),
+                scoring: Some(ScoringLayer {
+                    weights: Some(BTreeMap::from([(SignalKind::ExplainBack, 0.95)])),
+                    criticality_weights: Some(CriticalityWeightsLayer {
+                        churn: Some(0.5),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ),
+        (
+            PolicySource::Repo,
+            PolicyLayer {
+                llm: Some(LlmLayer {
+                    models: Some(BTreeMap::from([(
+                        "questions".to_string(),
+                        "reasoning".to_string(),
+                    )])),
+                    ..Default::default()
+                }),
+                scoring: Some(ScoringLayer {
+                    weights: Some(BTreeMap::from([(SignalKind::TeachBack, 0.7)])),
+                    criticality_weights: Some(CriticalityWeightsLayer {
+                        fanin: Some(0.3),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ),
+    ];
+
+    let resolved = resolve_policy(Preset::Balanced, &layers, None).expect("merge maps");
+    assert_eq!(resolved.policy.llm.models.get("triage").map(String::as_str), Some("medium"));
+    assert_eq!(resolved.policy.llm.models.get("questions").map(String::as_str), Some("reasoning"));
+    assert_eq!(resolved.policy.llm.models.get("judge").map(String::as_str), Some("large"));
+    assert_eq!(resolved.source_of("llm.models.triage"), Some(&PolicySource::Org));
+    assert_eq!(resolved.source_of("llm.models.questions"), Some(&PolicySource::Repo));
+    assert_eq!(
+        resolved.source_of("llm.models.judge"),
+        Some(&PolicySource::Preset(Preset::Balanced))
+    );
+
+    assert!((resolved.policy.scoring.weight_for(SignalKind::ExplainBack) - 0.95).abs() < 1e-9);
+    assert!((resolved.policy.scoring.weight_for(SignalKind::TeachBack) - 0.7).abs() < 1e-9);
+    assert!((resolved.policy.scoring.weight_for(SignalKind::IncidentFix) - 1.0).abs() < 1e-9);
+    assert_eq!(resolved.source_of("scoring.weights.explain_back"), Some(&PolicySource::Org));
+    assert_eq!(resolved.source_of("scoring.weights.teach_back"), Some(&PolicySource::Repo));
+    assert_eq!(
+        resolved.source_of("scoring.weights.incident_fix"),
+        Some(&PolicySource::Preset(Preset::Balanced))
+    );
+
+    assert!((resolved.policy.scoring.criticality_weights.churn - 0.5).abs() < 1e-9);
+    assert!((resolved.policy.scoring.criticality_weights.incidents - 0.4).abs() < 1e-9);
+    assert!((resolved.policy.scoring.criticality_weights.fanin - 0.3).abs() < 1e-9);
+
+    let ev = evidence_with_config(
+        &[Signal {
+            kind: SignalKind::TeachBack,
+            quality: 1.0,
+            age_days: 0.0,
+            lines_changed_since: 0,
+        }],
+        100,
+        &resolved.policy.scoring,
+    );
+    assert!((ev - 0.7).abs() < 1e-9);
+}
+
+#[test]
+fn lists_replace_unless_suffixed_with_add() {
+    let hard_gate = GateRule {
+        name: "payments-hard-gate".to_string(),
+        paths: vec!["src/payments/**".to_string()],
+        when: Some(GateCondition { ai_share_gte: Some(0.5), or_size_gte: Some(300) }),
+        mode: GateMode::HardBlock,
+        bypass: Some(BypassPolicy { roles: vec!["lead".to_string()], reason_required: true }),
+    };
+
+    let layers = vec![
+        (
+            PolicySource::Org,
+            PolicyLayer {
+                scoring: Some(ScoringLayer {
+                    critical_paths: Some(vec!["src/core/**".to_string()]),
+                    ..Default::default()
+                }),
+                notify: Some(NotifyLayer {
+                    working_week: Some(vec![Weekday::Mon, Weekday::Tue, Weekday::Wed]),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ),
+        (
+            PolicySource::Team,
+            PolicyLayer {
+                scoring: Some(ScoringLayer {
+                    critical_paths_add: Some(vec!["src/auth/**".to_string()]),
+                    ..Default::default()
+                }),
+                selfcheck: Some(SelfCheckLayer {
+                    types: Some(vec![QuestionType::Explain]),
+                    ..Default::default()
+                }),
+                notify: Some(NotifyLayer {
+                    working_week_add: Some(vec![Weekday::Thu, Weekday::Sat]),
+                    ..Default::default()
+                }),
+                gates_add: Some(vec![hard_gate]),
+                ..Default::default()
+            },
+        ),
+        (
+            PolicySource::Repo,
+            PolicyLayer {
+                selfcheck: Some(SelfCheckLayer {
+                    types_add: Some(vec![QuestionType::SpotTheBug]),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ),
+    ];
+
+    let resolved = resolve_policy(Preset::Balanced, &layers, None).expect("resolve lists");
+    assert_eq!(resolved.policy.scoring.critical_paths, vec!["src/core/**", "src/auth/**"]);
+    assert_eq!(resolved.source_of("scoring.critical_paths"), Some(&PolicySource::Team));
+    assert_eq!(resolved.source_of("scoring.critical_paths_add"), Some(&PolicySource::Team));
+
+    assert_eq!(
+        resolved.policy.selfcheck.types,
+        vec![QuestionType::Explain, QuestionType::SpotTheBug]
+    );
+    assert_eq!(resolved.policy.gates.len(), 2);
+    assert_eq!(resolved.policy.gates[0].name, "default");
+    assert_eq!(resolved.policy.gates[1].name, "payments-hard-gate");
+    assert_eq!(
+        resolved.policy.notify.working_week,
+        vec![Weekday::Mon, Weekday::Tue, Weekday::Wed, Weekday::Thu, Weekday::Sat]
+    );
+}
+
+fn floor_violation_cases() -> Vec<(&'static str, PolicyLayer)> {
+    vec![
+        (
+            "visibility.individual",
+            PolicyLayer {
+                visibility: Some(VisibilityLayer {
+                    individual: Some(VisibilityLevel::Public),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ),
+        (
+            "visibility.require_consent",
+            PolicyLayer {
+                visibility: Some(VisibilityLayer {
+                    require_consent: Some(false),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ),
+        (
+            "data.store_snippets",
+            PolicyLayer {
+                data: Some(DataLayer { store_snippets: Some(true), ..Default::default() }),
+                ..Default::default()
+            },
+        ),
+        (
+            "data.retention_months",
+            PolicyLayer {
+                data: Some(DataLayer { retention_months: Some(24), ..Default::default() }),
+                ..Default::default()
+            },
+        ),
+        (
+            "scoring.min_experts",
+            PolicyLayer {
+                scoring: Some(ScoringLayer { min_experts: Some(1), ..Default::default() }),
+                ..Default::default()
+            },
+        ),
+        (
+            "scoring.expert_threshold",
+            PolicyLayer {
+                scoring: Some(ScoringLayer { expert_threshold: Some(0.4), ..Default::default() }),
+                ..Default::default()
+            },
+        ),
+        (
+            "scoring.half_life_days",
+            PolicyLayer {
+                scoring: Some(ScoringLayer { half_life_days: Some(180.0), ..Default::default() }),
+                ..Default::default()
+            },
+        ),
+        (
+            "selfcheck.questions",
+            PolicyLayer {
+                selfcheck: Some(SelfCheckLayer { questions: Some(1), ..Default::default() }),
+                ..Default::default()
+            },
+        ),
+        (
+            "gates.mode",
+            PolicyLayer {
+                gates: Some(vec![GateRule {
+                    name: "off".to_string(),
+                    paths: vec!["**".to_string()],
+                    when: None,
+                    mode: GateMode::Off,
+                    bypass: None,
+                }]),
+                ..Default::default()
+            },
+        ),
+    ]
+}
+
+#[test]
+fn org_floors_reject_relaxing_layers_and_name_the_floor() {
+    let floor = OrgFloor {
+        max_individual_visibility: Some(VisibilityLevel::Team),
+        require_consent: Some(true),
+        forbid_store_snippets: true,
+        max_retention_months: Some(12),
+        min_experts: Some(2),
+        min_expert_threshold: Some(0.6),
+        max_half_life_days: Some(90.0),
+        min_questions: Some(3),
+        min_gate_mode: Some(GateMode::Advisory),
+    };
+
+    resolve_policy(Preset::Balanced, &[], Some(&floor)).expect("balanced passes floor");
+
+    for (expected_floor, layer) in floor_violation_cases() {
+        let save_err = floor
+            .check_layer(&layer, &PolicySource::Repo)
+            .expect_err("check_layer should reject violation");
+        let resolve_err =
+            resolve_policy(Preset::Balanced, &[(PolicySource::Repo, layer)], Some(&floor))
+                .expect_err("resolve_policy should reject violation");
+
+        for err in [save_err, resolve_err] {
+            match &err {
+                PolicyError::FloorViolation { floor: f, layer: l, .. } => {
+                    assert_eq!(f, expected_floor);
+                    assert_eq!(l, &PolicySource::Repo);
+                }
+                other => panic!("unexpected error variant: {other:?}"),
+            }
+            assert!(err.to_string().contains(expected_floor));
+        }
+    }
+}
+
+#[test]
+fn unsupported_version_and_full_layer_serde_round_trip() {
+    let bad = PolicyLayer { version: Some(2), ..Default::default() };
+    assert_eq!(
+        resolve_policy(Preset::Balanced, &[(PolicySource::Repo, bad)], None),
+        Err(PolicyError::UnsupportedVersion { version: 2 })
+    );
+
+    let full = PolicyLayer {
+        version: Some(1),
+        preset: Some(Preset::Balanced),
+        platform: Some(Platform::Github),
+        mode: Some(DeploymentMode::CiOnly),
+        llm: Some(LlmLayer {
+            provider: Some(LlmProvider::Anthropic),
+            key_env: Some("FOGLINE_LLM_KEY".to_string()),
+            models: Some(BTreeMap::from([("triage".to_string(), "small".to_string())])),
+            monthly_budget_usd: Some(20.0),
+        }),
+        visibility: Some(VisibilityLayer {
+            individual: Some(VisibilityLevel::Private),
+            require_consent: Some(true),
+        }),
+        selfcheck: Some(SelfCheckLayer {
+            questions: Some(3),
+            types: Some(vec![QuestionType::Explain, QuestionType::PredictOutput]),
+            types_add: None,
+            answerer: Some(super::types::Answerer::Author),
+            time_box_seconds: None,
+            language: Some("en".to_string()),
+        }),
+        gates: Some(vec![GateRule {
+            name: "core-soft-gate".to_string(),
+            paths: vec!["crates/fogline-core/**".to_string()],
+            when: Some(GateCondition { ai_share_gte: None, or_size_gte: Some(50) }),
+            mode: GateMode::SoftBlock,
+            bypass: Some(BypassPolicy { roles: vec!["lead".to_string()], reason_required: true }),
+        }]),
+        gates_add: None,
+        scoring: Some(ScoringLayer {
+            half_life_days: Some(90.0),
+            tau: Some(2.0),
+            expert_threshold: Some(0.6),
+            min_experts: Some(2),
+            critical_paths: None,
+            critical_paths_add: Some(vec!["crates/fogline-core/**".to_string()]),
+            weights: None,
+            criticality_weights: None,
+        }),
+        game: Some(GameLayer {
+            mode: Some(GameMode::Cooperative),
+            leaderboards: Some(LeaderboardMode::TeamOnly),
+            season_weeks: Some(12),
+            streaks: Some(StreakLayer { respect_working_week: Some(true), grace_days: Some(2) }),
+        }),
+        notify: Some(NotifyLayer {
+            channel: Some(NotifyChannel::Slack),
+            digest: Some(DigestCadence::Weekly),
+            working_week: Some(vec![
+                Weekday::Mon,
+                Weekday::Tue,
+                Weekday::Wed,
+                Weekday::Thu,
+                Weekday::Sat,
+            ]),
+            working_week_add: None,
+        }),
+        data: Some(DataLayer { retention_months: Some(12), store_snippets: Some(false) }),
+    };
+
+    let json = serde_json::to_string_pretty(&full).expect("serialize layer");
+    let decoded: PolicyLayer = serde_json::from_str(&json).expect("deserialize layer");
+    assert_eq!(decoded, full);
+}
