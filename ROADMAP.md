@@ -24,7 +24,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
 
 ## Phase 1 · Core engine and CLI (weeks 4–8)
 
-- [ ] **P1-01** Workspace scaffold and CI
+- [x] **P1-01** Workspace scaffold and CI
   - `cargo fmt --check`, `clippy -D warnings`, tests, `cargo audit`, `cargo deny` all run on every PR
   - Release workflow builds signed binaries for Linux, macOS and Windows
 - [x] **P1-02** Policy model in `fogline-core`: types, presets, cascade resolver, floors, provenance

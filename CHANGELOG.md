@@ -15,4 +15,5 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 - `fixtures/`: four deterministic `git fast-import` sample repositories with `expected.json` known answers (`git-ai-notes`, `ai-trailers`, `single-expert-critical`, `multi-language`).
 - `fogline-git`: `gix` history walk, per-commit file line diffs, `refs/notes/ai` Git AI `authorship/3.0.0` note reader + pluggable `NoteAdapter`, and `Co-authored-by` AI trailer parser.
 - `fogline-store`: local SQLite schema and embedded migrations (`sqlx`), idempotent scan upserts (`signals.source_ref` deduplication), and privacy-enforced `visible_scores()` query layer.
+- CI and Release workflows: added `rustsec/audit-check` (`cargo audit`) to PR CI and `.github/workflows/release.yml` building keyless Cosign-signed binaries for Linux, macOS (`aarch64` & `x86_64`), and Windows.
 - `fogline-parse`: `tree-sitter` parsers for Rust, TypeScript, JavaScript, Python, C#, Go and Java, logical module boundary detection, and cross-module import fan-in.
