@@ -12,8 +12,15 @@ keywords.workspace = true
 categories.workspace = true
 publish = false
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
 [dependencies]
 fogline-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+wasm-bindgen = "0.2"
 
 [lints]
 workspace = true

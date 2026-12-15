@@ -54,6 +54,15 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: cargo build -p fogline-core --target wasm32-unknown-unknown
+      # P1-08: run the real WebAssembly build in Node and check it against the golden scores.
+      - run: cargo build --locked --release -p fogline-wasm --target wasm32-unknown-unknown
+      - name: Install wasm-bindgen CLI matching Cargo.lock
+        run: |
+          version=$(cargo metadata --locked --format-version 1 | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version')
+          curl -sSfL "https://github.com/rustwasm/wasm-bindgen/releases/download/${version}/wasm-bindgen-${version}-x86_64-unknown-linux-musl.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/wasm-bindgen-${version}-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
+      - run: wasm-bindgen --target nodejs --out-dir target/wasm-pkg target/wasm32-unknown-unknown/release/fogline_wasm.wasm
+      - run: node crates/fogline-wasm/scripts/verify-wasm-parity.mjs target/wasm-pkg/fogline_wasm.js
 
   supply-chain:
     name: Licences, bans and advisories

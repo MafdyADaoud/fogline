@@ -40,7 +40,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
 - [ ] **P1-07** CLI: `fogline scan`, `fogline map --html`, `fogline policy validate|explain`
   - 20,000-commit, 5,000-file repo scans in under 60 seconds on a typical laptop (target)
   - Terminal report shows AI share, critical modules, experts per module, coverage
-- [ ] **P1-08** `fogline-wasm` build
+- [x] **P1-08** `fogline-wasm` build
   - Same scores in native and WASM on all fixtures
 - [ ] **P1-09** Public release: README with a 60-second quickstart, demo GIF, `cargo install`, Homebrew, prebuilt binaries
   - A fresh machine goes from install to report in under 2 minutes
