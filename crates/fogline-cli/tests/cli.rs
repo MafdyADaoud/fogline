@@ -104,6 +104,7 @@ fn demo_and_policy_validate_explain_work_on_repo_policy() {
     assert!(exp_out.contains("Critical path match: yes"));
     assert!(exp_out.contains("core-soft-gate"));
     assert!(exp_out.contains("[source: repo]"));
+    assert!(exp_out.contains("require_consent has no effect yet"), "stdout: {exp_out}");
 
     let tmp = TempDir::new("bad-policy");
     let bad_file = tmp.path.join(".fogline.yml");
@@ -159,6 +160,9 @@ fn scan_reports_ai_share_and_is_idempotent_across_reruns() {
         assert!(stdout.contains("AI: 16, Human: 4, Unknown: 10"), "stdout: {stdout}");
         assert!(stdout.contains("AI share: 53.3%"), "stdout: {stdout}");
         assert!(stdout.contains("Critical modules:"), "stdout: {stdout}");
+        assert!(stdout.contains("Next: run `fogline map"), "stdout: {stdout}");
+        // The hint keeps `--months 0`, so `map` shows the same history window.
+        assert!(stdout.contains(" --months 0` to see"), "stdout: {stdout}");
     }
 
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
@@ -237,6 +241,24 @@ fn hand_written_history_without_attribution_still_earns_credit() {
         assert_eq!(store.count_rows("signals").await.expect("signals"), 6);
         assert_eq!(store.count_rows("comprehension_scores").await.expect("scores"), 2);
     });
+}
+
+#[test]
+fn help_lists_only_commands_that_work() {
+    let out = Command::new(fogline_bin()).arg("--help").output().expect("run fogline --help");
+    assert!(out.status.success());
+    let help = String::from_utf8_lossy(&out.stdout);
+    for shown in ["scan", "map", "policy", "demo"] {
+        assert!(help.contains(&format!("  {shown} ")), "`{shown}` missing from help: {help}");
+    }
+    for hidden in ["brief", "check", "mcp", "hook"] {
+        assert!(!help.contains(&format!("  {hidden} ")), "`{hidden}` should be hidden: {help}");
+    }
+
+    // Planned commands still answer with a clear message and exit code 2.
+    let brief = Command::new(fogline_bin()).args(["brief", "src"]).output().expect("run brief");
+    assert_eq!(brief.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&brief.stderr).contains("not implemented yet"));
 }
 
 #[test]
