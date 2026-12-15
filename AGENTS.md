@@ -19,6 +19,9 @@ just check                                               # all of the above, if 
 
 - One task ID per branch and PR (e.g. `P1-04`). Quote its acceptance criteria in the PR and show how each is met.
 - Work in phase order. Do not start a task whose dependencies are unmerged.
+- Tasks labelled `needs-human` or `human-decision` belong to the maintainer. Do not wait for them: engineering tasks may start while they are still open, unless a task's criteria depend on their outcome. Never start `hosted-platform` tasks in this repository.
+- Every PR body has `Closes #N`, each acceptance criterion with its evidence, and a **Teach-back** section: the riskiest part of the change in 5 lines or fewer, plus 2 questions for the reviewer.
+- Keep at most 2 PRs open at once, and only when they don't depend on each other. If blocked, comment on the issue, mention the maintainer and move to the next unblocked issue.
 - Stop and ask the human on: **HUMAN DECISION** tasks, unclear criteria, anything touching privacy rules.
 - Log every choice the plan doesn't specify in [`docs/DECISIONS.md`](docs/DECISIONS.md) (date, choice, reason).
 - Use [Conventional Commits](https://www.conventionalcommits.org): `feat(core): …`, `fix(cli): …`, `docs: …`.
