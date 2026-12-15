@@ -16,7 +16,7 @@ pub struct OrgFloor {
     /// Widest allowed individual visibility (`Private` is strictest, `Public` is widest).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_individual_visibility: Option<VisibilityLevel>,
-    /// When `Some(true)`, lower layers cannot disable per-member consent.
+    /// When `Some(true)`, lower layers cannot turn off the onboarding consent prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub require_consent: Option<bool>,
     /// When `true`, lower layers cannot set `data.store_snippets = true`.

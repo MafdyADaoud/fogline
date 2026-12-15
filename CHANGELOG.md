@@ -21,3 +21,4 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 - `fogline-cli`: working `fogline scan` (git history walk + tree-sitter modules + scoring + idempotent local SQLite store at `.fogline/fogline.db`), `fogline map --html` (self-contained fog-of-war HTML report), and `fogline policy validate|explain`.
 - Release workflow: third-party actions pinned to commit SHAs (#61), static musl Linux binaries for x86_64 and Arm64, a CycloneDX SBOM per release, and 0.x tags published as pre-releases.
 - `authored_unknown` signal (weight 0.5): lines with no attribution data now earn credit, so repositories without Git AI notes or AI trailers no longer score every member 0 (#65).
+- `visibility.require_consent` now means "ask new members for consent during onboarding". It never widens visibility: each member's own consent is always required (#57).

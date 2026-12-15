@@ -924,7 +924,7 @@
           ]
         },
         "require_consent": {
-          "description": "Override whether per-member consent is required.",
+          "description": "Override whether new members are asked for consent during onboarding.",
           "type": [
             "boolean",
             "null"
