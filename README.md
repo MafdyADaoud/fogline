@@ -228,7 +228,7 @@ llm:
 
 visibility:
   individual: private       # private | team | lead | public
-  require_consent: true
+  require_consent: true   # ask new members for consent at onboarding; never widens visibility
 
 gates:
   - name: payments-hard-gate

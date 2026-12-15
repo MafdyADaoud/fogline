@@ -133,7 +133,12 @@ pub enum VisibilityLevel {
 pub struct VisibilityPolicy {
     /// Maximum visibility of individual scores, answers and XP.
     pub individual: VisibilityLevel,
-    /// Whether per-member opt-in consent is required before sharing beyond `private`.
+    /// Whether new members are asked for their consent during onboarding.
+    ///
+    /// This never widens visibility: each member's own consent is always required
+    /// before their data is shown beyond `private`, whatever this says. When `false`,
+    /// new members simply aren't prompted and stay private until they opt in
+    /// themselves. Takes effect once onboarding ships (P3-04).
     pub require_consent: bool,
 }
 
@@ -143,7 +148,7 @@ pub struct VisibilityLayer {
     /// Override individual visibility level.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub individual: Option<VisibilityLevel>,
-    /// Override whether per-member consent is required.
+    /// Override whether new members are asked for consent during onboarding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub require_consent: Option<bool>,
 }
