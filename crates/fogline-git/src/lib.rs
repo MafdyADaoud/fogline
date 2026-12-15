@@ -1,7 +1,18 @@
 //! # fogline-git
 //!
-//! Git history mining: per-commit stats, Git AI notes and Co-authored-by trailers for AI attribution.
-//!
-//! Status: scaffold. Implementation is tracked as task P1-03 in `docs/PLAN.md`.
+//! Git history mining: history walk with `gix`, per-commit file stats, Git AI
+//! notes reader (`refs/notes/ai`) and `Co-authored-by` AI trailer parser.
+
+mod error;
+mod notes;
+mod trailers;
+mod walk;
 
 pub use fogline_core as core;
+
+pub use error::GitError;
+pub use notes::{GitAiNoteAdapter, LineAttribution, NoteAdapter};
+pub use trailers::parse_ai_coauthor;
+pub use walk::{
+    AttributionSource, CommitStats, FileStat, WalkOptions, walk_history, walk_history_with_adapters,
+};
