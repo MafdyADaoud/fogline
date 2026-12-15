@@ -161,6 +161,8 @@ fn scan_reports_ai_share_and_is_idempotent_across_reruns() {
         assert!(stdout.contains("AI share: 53.3%"), "stdout: {stdout}");
         assert!(stdout.contains("Critical modules:"), "stdout: {stdout}");
         assert!(stdout.contains("Next: run `fogline map"), "stdout: {stdout}");
+        // The hint keeps `--months 0`, so `map` shows the same history window.
+        assert!(stdout.contains(" --months 0` to see"), "stdout: {stdout}");
     }
 
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");

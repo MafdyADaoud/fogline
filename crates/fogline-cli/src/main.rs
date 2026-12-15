@@ -123,8 +123,11 @@ fn main() -> ExitCode {
             match scan::run_scan_pipeline(&path, months, db.as_deref(), !no_store) {
                 Ok(summary) => {
                     print!("{}", scan::render_terminal_report(&summary));
+                    // Carry a non-default history window over, so `map` shows the same picture.
+                    let months_arg =
+                        if months == 12 { String::new() } else { format!(" --months {months}") };
                     println!(
-                        "\nNext: run `fogline map {}` to see this as a fog-of-war map.",
+                        "\nNext: run `fogline map {}{months_arg}` to see this as a fog-of-war map.",
                         shell_arg(&path)
                     );
                     ExitCode::SUCCESS
