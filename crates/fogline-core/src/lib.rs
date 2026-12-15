@@ -24,8 +24,8 @@ pub use policy::{
 };
 pub use score::{
     CriticalityInputs, MemberSignals, ModuleInput, ModuleScoreReport, RepoScoreReport,
-    change_decay, comprehension_debt, count_experts, criticality, evaluate_module, evaluate_repo,
-    evidence, evidence_with_config, is_critical, is_expert, member_score, score, time_decay,
-    understanding_coverage,
+    change_decay, comprehension_debt, count_experts, criticality, effective_criticality,
+    evaluate_module, evaluate_repo, evidence, evidence_with_config, is_critical, is_expert,
+    member_score, score, time_decay, understanding_coverage,
 };
 pub use signal::{Signal, SignalKind};

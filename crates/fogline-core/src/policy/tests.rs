@@ -418,6 +418,7 @@ fn unsupported_version_and_full_layer_serde_round_trip() {
             tau: Some(2.0),
             expert_threshold: Some(0.6),
             min_experts: Some(2),
+            critical_threshold: Some(0.5),
             critical_paths: None,
             critical_paths_add: Some(vec!["crates/fogline-core/**".to_string()]),
             weights: None,
@@ -447,4 +448,54 @@ fn unsupported_version_and_full_layer_serde_round_trip() {
     let json = serde_json::to_string_pretty(&full).expect("serialize layer");
     let decoded: PolicyLayer = serde_json::from_str(&json).expect("deserialize layer");
     assert_eq!(decoded, full);
+}
+
+#[test]
+fn critical_threshold_defaults_from_preset_and_layers_override_it() {
+    for preset in [Preset::Startup, Preset::Balanced, Preset::Regulated] {
+        let p = Policy::from_preset(preset);
+        assert!((p.scoring.critical_threshold - 0.5).abs() < f64::EPSILON);
+    }
+
+    let layers = vec![
+        (
+            PolicySource::Team,
+            PolicyLayer {
+                scoring: Some(ScoringLayer { critical_threshold: Some(0.6), ..Default::default() }),
+                ..Default::default()
+            },
+        ),
+        (
+            PolicySource::Repo,
+            PolicyLayer {
+                scoring: Some(ScoringLayer { critical_threshold: Some(0.4), ..Default::default() }),
+                ..Default::default()
+            },
+        ),
+    ];
+    let resolved = resolve_policy(Preset::Balanced, &layers, None).expect("resolve threshold");
+    assert!((resolved.policy.scoring.critical_threshold - 0.4).abs() < f64::EPSILON);
+    assert_eq!(resolved.source_of("scoring.critical_threshold"), Some(&PolicySource::Repo));
+
+    let untouched = resolve_policy(Preset::Regulated, &[], None).expect("resolve preset");
+    assert_eq!(
+        untouched.source_of("scoring.critical_threshold"),
+        Some(&PolicySource::Preset(Preset::Regulated))
+    );
+}
+
+#[test]
+fn critical_threshold_parses_from_a_layer() {
+    let layer: PolicyLayer =
+        serde_json::from_str(r#"{"scoring":{"critical_threshold":0.65}}"#).expect("parse layer");
+    assert_eq!(layer.scoring.and_then(|s| s.critical_threshold), Some(0.65));
+}
+
+#[test]
+fn scoring_config_without_critical_threshold_still_parses() {
+    let mut json = serde_json::to_value(Policy::from_preset(Preset::Balanced).scoring)
+        .expect("serialize scoring config");
+    json.as_object_mut().expect("object").remove("critical_threshold");
+    let config: super::ScoringConfig = serde_json::from_value(json).expect("parse older config");
+    assert!((config.critical_threshold - 0.5).abs() < f64::EPSILON);
 }

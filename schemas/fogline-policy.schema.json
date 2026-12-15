@@ -767,6 +767,14 @@
             "type": "string"
           }
         },
+        "critical_threshold": {
+          "description": "Override the criticality threshold for critical modules.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "criticality_weights": {
           "description": "Criticality weight overrides to merge key by key.",
           "anyOf": [

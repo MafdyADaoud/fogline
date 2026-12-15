@@ -164,7 +164,7 @@ S_{m,k}(t) = 1 - e^{-R_{m,k}(t)/\tau}
 
 **3. Experts** on a module: members with S ≥ θ (default 0.6).
 
-**4. Criticality**, normalised to 0–1 from churn, incidents, fan-in (how many modules depend on it) and manual overrides; a module is critical at 0.5 or above, or when listed in config:
+**4. Criticality**, normalised to 0–1 from churn, incidents, fan-in (how many modules depend on it) and manual overrides; a module is critical at `critical_threshold` (default 0.5) or above, or when listed in `critical_paths`, which also floors its criticality at `critical_threshold` so it carries debt like other critical modules:
 
 ```latex
 C_k = \text{clamp}_{[0,1]}\left(a \cdot \text{churn}_k + b \cdot \text{incidents}_k + c \cdot \text{fanin}_k + \text{override}_k\right)

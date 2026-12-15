@@ -68,6 +68,8 @@ pub struct ScanSummary {
     pub min_experts: u32,
     /// Configured expert score threshold.
     pub expert_threshold: f64,
+    /// Configured criticality threshold for critical modules.
+    pub critical_threshold: f64,
     /// Modules sorted by descending comprehension debt, then path.
     pub modules: Vec<ScannedModule>,
     /// Underlying core report.
@@ -164,6 +166,7 @@ pub fn run_scan_pipeline(
         ai_share,
         min_experts: policy.scoring.min_experts,
         expert_threshold: policy.scoring.expert_threshold,
+        critical_threshold: policy.scoring.critical_threshold,
         modules: scanned_modules,
         report: report.clone(),
     };
@@ -732,8 +735,11 @@ pub fn render_terminal_report(summary: &ScanSummary) -> String {
             m.comprehension_debt
         );
     }
-    let _ =
-        writeln!(out, "\n* = critical module (criticality >= 0.50 or listed in critical_paths)");
+    let _ = writeln!(
+        out,
+        "\n* = critical module (criticality >= {:.2} or listed in critical_paths)",
+        summary.critical_threshold
+    );
     out
 }
 
