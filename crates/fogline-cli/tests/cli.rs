@@ -358,6 +358,93 @@ fn scan_and_map_html_report_critical_modules_and_coverage() {
 }
 
 #[test]
+fn scan_and_map_show_best_scores_without_names() {
+    let repo = materialize_fixture("single-expert-critical");
+    let out_dir = TempDir::new("privacy-map-out");
+    let html_path = out_dir.path.join("map.html");
+
+    let scan = Command::new(fogline_bin())
+        .arg("scan")
+        .arg(&repo.path)
+        .args(["--months", "0", "--no-store"])
+        .output()
+        .expect("scan single-expert-critical");
+    assert!(scan.status.success(), "{}", String::from_utf8_lossy(&scan.stderr));
+    let map = Command::new(fogline_bin())
+        .arg("map")
+        .arg(&repo.path)
+        .args(["--html", "--months", "0", "--out"])
+        .arg(&html_path)
+        .output()
+        .expect("run fogline map --html");
+    assert!(map.status.success(), "{}", String::from_utf8_lossy(&map.stderr));
+
+    let scan_stdout = String::from_utf8_lossy(&scan.stdout).into_owned();
+    let map_stdout = String::from_utf8_lossy(&map.stdout).into_owned();
+    let html = fs::read_to_string(&html_path).expect("read map.html");
+
+    // Each module shows its best score against the expert threshold.
+    assert!(scan_stdout.contains("Best score"), "stdout: {scan_stdout}");
+    assert!(scan_stdout.contains(" / 0.60"), "stdout: {scan_stdout}");
+    assert!(html.contains("Best score"));
+    assert!(html.contains(" / 0.60"));
+
+    // Aggregate-only: no author name or email from the fixture history anywhere.
+    for (label, text) in
+        [("scan stdout", &scan_stdout), ("map stdout", &map_stdout), ("map html", &html)]
+    {
+        let lower = text.to_lowercase();
+        for needle in ["alice", "bob", "@example.com"] {
+            assert!(!lower.contains(needle), "{label} leaks `{needle}`:\n{text}");
+        }
+    }
+}
+
+#[test]
+fn a_repo_with_no_experts_says_so_plainly() {
+    let repo = TempDir::new("no-experts");
+    run_git(&repo.path, &["init", "-q", "-b", "main"]);
+    fs::create_dir_all(repo.path.join("src/billing")).expect("mkdir");
+    fs::write(repo.path.join("src/billing/lib.rs"), "pub fn one() -> u32 { 1 }\n")
+        .expect("write file");
+    run_git(&repo.path, &["add", "-A"]);
+    run_git(
+        &repo.path,
+        &["-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "-q", "-m", "init"],
+    );
+
+    let scan = Command::new(fogline_bin())
+        .arg("scan")
+        .arg(&repo.path)
+        .args(["--months", "0", "--no-store"])
+        .output()
+        .expect("run fogline scan");
+    assert!(scan.status.success(), "{}", String::from_utf8_lossy(&scan.stderr));
+    let stdout = String::from_utf8_lossy(&scan.stdout);
+    assert!(
+        stdout.contains(
+            "No verified experts yet. History can't prove understanding on its own; \
+             explain-backs arrive in Phase 2."
+        ),
+        "stdout: {stdout}"
+    );
+    assert!(!stdout.to_lowercase().contains("ana@example.com"), "stdout: {stdout}");
+
+    let out_dir = TempDir::new("no-experts-map");
+    let html_path = out_dir.path.join("map.html");
+    let map = Command::new(fogline_bin())
+        .arg("map")
+        .arg(&repo.path)
+        .args(["--html", "--months", "0", "--out"])
+        .arg(&html_path)
+        .output()
+        .expect("run fogline map --html");
+    assert!(map.status.success(), "{}", String::from_utf8_lossy(&map.stderr));
+    let html = fs::read_to_string(&html_path).expect("read map.html");
+    assert!(html.contains("No verified experts yet."), "html: {html}");
+}
+
+#[test]
 fn scoring_five_thousand_modules_completes_well_under_budget() {
     let config = Policy::from_preset(Preset::Balanced).scoring;
     let inputs: Vec<ModuleInput> = (0..5_000)

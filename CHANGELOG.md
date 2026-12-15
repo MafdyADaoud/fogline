@@ -27,4 +27,9 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 - Version 0.1.0. `fogline-core`, `fogline-git`, `fogline-parse`, `fogline-store` and `fogline-cli` are publishable to crates.io, so `cargo install fogline-cli` works once 0.1.0 is out; a `vX.Y.Z` tag publishes them after the GitHub release, once the maintainer approves it in the `crates-io` environment (`docs/RELEASING.md`). CI now checks crate packaging and the minimum Rust version (1.94).
 - Policy value ranges: `fogline policy validate` and the resolver reject out-of-range values such as `expert_threshold: 1.5`, `critical_threshold: 0` or `tau: 0`, naming the key and the layer that set it, and the JSON Schema publishes the same ranges (#51).
 - Visibility is now a strict ladder, `private < lead < team < public`. `lead` shows a member's scores to their own team lead(s) and org admins; `team` adds their teammates; org admins can now see `team`-level scores. Members who consented only to `lead` are no longer shown under a `team` policy (#51).
+- `fogline scan` and `fogline map` show each module's best score against the expert threshold (for example `0.39 / 0.60`), without names, and say plainly when there are no verified experts yet (#75).
 - `fogline --help` lists only the commands that work today (`scan`, `map`, `policy`, `demo`); planned commands are hidden but still explain which roadmap task brings them. `fogline scan` ends with a hint to run `fogline map`, and `fogline policy explain` notes that `visibility.require_consent` has no effect until onboarding ships (P3-04).
+
+### Fixed
+
+- Change decay no longer counts a member's own later commits against their earlier evidence, so steady contributors aren't scored below one-commit authors (#75).

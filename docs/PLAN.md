@@ -154,7 +154,7 @@ A person's understanding of a module is the weighted, decaying sum of their sign
 R_{m,k}(t) = \sum_{s} w_{\text{kind}(s)} \cdot q_s \cdot 2^{-(t - t_s)/H} \cdot \max\left(0,\ 1 - \frac{\Delta L_k(t_s, t)}{L_k}\right)
 ```
 
-w = kind weight, q = quality, H = decay half-life (default 90 days), ΔL = lines changed in the module since the signal, L = module size. Time decay models forgetting; change decay models the code moving on without you.
+w = kind weight, q = quality, H = decay half-life (default 90 days), ΔL = lines changed in the module since the signal by people other than m, L = module size. Time decay models forgetting; change decay models the code moving on without you. Your own later commits earn their own signals, so they never fade your earlier evidence. History alone still can't make anyone an expert: reports show each module's best score against θ, with no names, and say plainly when there are no verified experts yet.
 
 **2. Score**, saturating so no single burst dominates (τ default 2):
 

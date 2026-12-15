@@ -110,8 +110,8 @@ fn single_expert_inputs() -> Vec<ModuleInput> {
                 member_id: "alice@example.com".to_string(),
                 signals: vec![
                     sig(SignalKind::AuthoredHuman, 1.0, 1.0, 0),
-                    sig(SignalKind::AuthoredHuman, 1.0, 2.0, 2),
-                    sig(SignalKind::AuthoredHuman, 1.0, 3.0, 4),
+                    sig(SignalKind::AuthoredHuman, 1.0, 2.0, 0),
+                    sig(SignalKind::AuthoredHuman, 1.0, 3.0, 0),
                 ],
             }],
         },
