@@ -1,5 +1,5 @@
 [package]
-name = "fogline-cli"
+name = "fogline"
 description = "The fogline command line: see who on your team understands which parts of your codebase."
 readme = "../../README.md"
 version.workspace = true

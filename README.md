@@ -54,7 +54,7 @@ Read more: [Comprehension debt, the hidden cost of AI-generated code](https://ad
 The scoring model already runs. Install the CLI and see how Fogline tells authorship from understanding:
 
 ```bash
-cargo install --git https://github.com/MafdyADaoud/fogline fogline-cli
+cargo install --git https://github.com/MafdyADaoud/fogline fogline
 fogline demo
 ```
 
@@ -308,7 +308,7 @@ See [ROADMAP.md](ROADMAP.md) for every task and its acceptance criteria.
 
 ```mermaid
 graph TD
-    CLI[fogline-cli] --> CORE[fogline-core<br/>pure scoring, no I/O]
+    CLI[fogline<br/>the CLI] --> CORE[fogline-core<br/>pure scoring, no I/O]
     MCP[fogline-mcp] --> CORE
     WASM[fogline-wasm] --> CORE
     CLI --> GIT[fogline-git] & PARSE[fogline-parse] & STORE[fogline-store] & LLM[fogline-llm] & PLAT[fogline-platforms]
@@ -328,7 +328,7 @@ fogline/
 │   ├── fogline-platforms/   # GitHub, GitLab, Bitbucket, Azure DevOps
 │   ├── fogline-store/       # SQLite (local) and Postgres (hosted)
 │   ├── fogline-mcp/         # Model Context Protocol server
-│   ├── fogline-cli/         # the `fogline` binary
+│   ├── fogline-cli/         # the `fogline` crate and binary
 │   └── fogline-wasm/        # WebAssembly build for VS Code and the browser
 ├── apps/vscode/             # VS Code extension
 ├── integrations/            # GitHub Action, GitLab component, Azure Pipelines task, agent hooks

@@ -21,7 +21,7 @@ You need a stable Rust toolchain ([rustup](https://rustup.rs)). Optionally insta
 git clone https://github.com/MafdyADaoud/fogline
 cd fogline
 cargo test --workspace
-cargo run -p fogline-cli -- demo
+cargo run -p fogline -- demo
 ```
 
 ## Before you open a pull request

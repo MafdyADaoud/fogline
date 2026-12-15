@@ -67,7 +67,7 @@ jobs:
         env:
           # cc only looks for `aarch64-linux-musl-gcc`; Ubuntu's musl-tools names it `musl-gcc`.
           CC_aarch64_unknown_linux_musl: musl-gcc
-        run: cargo build --release --locked -p fogline-cli --target ${{ matrix.target }}
+        run: cargo build --release --locked -p fogline --target ${{ matrix.target }}
       - name: Check that the binary runs
         if: matrix.native
         shell: bash
@@ -178,12 +178,12 @@ jobs:
       - name: Check that the tag matches the crate version
         run: |
           version=$(cargo metadata --locked --no-deps --format-version 1 \
-            | jq -r '.packages[] | select(.name == "fogline-cli") | .version')
+            | jq -r '.packages[] | select(.name == "fogline") | .version')
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match fogline-cli version $version"
+            echo "::error::Tag $GITHUB_REF_NAME does not match fogline version $version"
             exit 1
           fi
-      - name: Publish fogline-core, -git, -parse, -store and -cli
+      - name: Publish fogline-core, -git, -parse, -store and fogline
         run: cargo publish --workspace --locked
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}

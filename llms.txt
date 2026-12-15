@@ -12,4 +12,4 @@
 ## Code
 
 - [fogline-core scoring model](crates/fogline-core/src/score.rs): decay, score, Understanding Coverage, comprehension debt
-- [fogline CLI](crates/fogline-cli/src/main.rs): commands and the working `fogline demo`
+- [fogline CLI](crates/fogline-cli/src/main.rs) (crate `fogline`): commands and the working `fogline demo`

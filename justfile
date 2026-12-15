@@ -14,7 +14,7 @@ fmt:
 
 # Run the scoring demo
 demo:
-    cargo run -p fogline-cli -- demo
+    cargo run -p fogline -- demo
 
 # Check that the core still compiles to WebAssembly
 wasm:

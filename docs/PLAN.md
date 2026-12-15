@@ -31,7 +31,7 @@ flowchart TB
     end
     P & A & D & C --> API[fogline-api<br/>webhooks, REST, OAuth]
     P & A & D & C --> MCP[fogline-mcp<br/>stdio and Streamable HTTP]
-    P & A & D & C --> CLI[fogline-cli and CI]
+    P & A & D & C --> CLI[fogline CLI and CI]
     API -->|jobs| W
     MCP -->|queries| W
     CLI -->|local runs| LLM[fogline-llm<br/>briefings, questions, grading]
@@ -60,7 +60,7 @@ fogline/
     fogline-mcp/               # rmcp server: stdio + Streamable HTTP
     fogline-api/               # Axum HTTP API, webhooks, auth
     fogline-worker/            # job runner on a Postgres queue
-    fogline-cli/               # `fogline` binary: scan, map, brief, check, mcp, hook, policy
+    fogline-cli/               # `fogline` crate and binary: scan, map, brief, check, mcp, hook, policy
     fogline-wasm/              # wasm-bindgen wrapper over fogline-core
   apps/
     web/                     # React + Vite dashboard
