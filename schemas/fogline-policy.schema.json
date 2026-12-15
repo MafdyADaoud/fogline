@@ -1,0 +1,1023 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PolicyLayer",
+  "description": "Sparse policy layer used in `.fogline.yml`, org/team policies and path overrides.",
+  "type": "object",
+  "properties": {
+    "data": {
+      "description": "Partial data retention overrides.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/DataLayer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "game": {
+      "description": "Partial gamification overrides.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/GameLayer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "gates": {
+      "description": "Replace merge gate rules.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/definitions/GateRule"
+      }
+    },
+    "gates_add": {
+      "description": "Append merge gate rules.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/definitions/GateRule"
+      }
+    },
+    "llm": {
+      "description": "Partial LLM overrides.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/LlmLayer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "mode": {
+      "description": "Deployment mode override.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/DeploymentMode"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "notify": {
+      "description": "Partial notification overrides.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/NotifyLayer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "platform": {
+      "description": "Code hosting platform override.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Platform"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "preset": {
+      "description": "Base preset selected by this layer.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Preset"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "scoring": {
+      "description": "Partial scoring overrides.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/ScoringLayer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "selfcheck": {
+      "description": "Partial self-check overrides.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/SelfCheckLayer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "version": {
+      "description": "Schema version (currently `1`).",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "visibility": {
+      "description": "Partial visibility overrides.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/VisibilityLayer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "definitions": {
+    "Answerer": {
+      "description": "Who answers self-checks on a pull request.",
+      "oneOf": [
+        {
+          "description": "Pull request author.",
+          "type": "string",
+          "enum": [
+            "author"
+          ]
+        },
+        {
+          "description": "Pull request reviewer.",
+          "type": "string",
+          "enum": [
+            "reviewer"
+          ]
+        },
+        {
+          "description": "Both author and reviewer.",
+          "type": "string",
+          "enum": [
+            "both"
+          ]
+        }
+      ]
+    },
+    "BypassPolicy": {
+      "description": "Bypass policy for a merge gate rule.",
+      "type": "object",
+      "properties": {
+        "reason_required": {
+          "description": "Whether an audit reason is mandatory on bypass.",
+          "default": false,
+          "type": "boolean"
+        },
+        "roles": {
+          "description": "Roles permitted to invoke `/fogline bypass <reason>`.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "CriticalityWeightsLayer": {
+      "description": "Partial criticality weights layer (merges field by field).",
+      "type": "object",
+      "properties": {
+        "churn": {
+          "description": "Override churn weight `a`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "fanin": {
+          "description": "Override fan-in weight `c`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "incidents": {
+          "description": "Override incident weight `b`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "DataLayer": {
+      "description": "Partial data retention configuration layer.",
+      "type": "object",
+      "properties": {
+        "retention_months": {
+          "description": "Override retention months.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "store_snippets": {
+          "description": "Override snippet storage setting.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "DeploymentMode": {
+      "description": "Deployment mode for Fogline.",
+      "oneOf": [
+        {
+          "description": "Hosted Fogline `SaaS`.",
+          "type": "string",
+          "enum": [
+            "saas"
+          ]
+        },
+        {
+          "description": "Stateless CI/CLI mode sending no code off the runner.",
+          "type": "string",
+          "enum": [
+            "ci_only"
+          ]
+        },
+        {
+          "description": "Self-hosted server mode.",
+          "type": "string",
+          "enum": [
+            "self_hosted"
+          ]
+        }
+      ]
+    },
+    "DigestCadence": {
+      "description": "Digest cadence.",
+      "oneOf": [
+        {
+          "description": "Digests disabled.",
+          "type": "string",
+          "enum": [
+            "off"
+          ]
+        },
+        {
+          "description": "Daily digest.",
+          "type": "string",
+          "enum": [
+            "daily"
+          ]
+        },
+        {
+          "description": "Weekly digest.",
+          "type": "string",
+          "enum": [
+            "weekly"
+          ]
+        }
+      ]
+    },
+    "GameLayer": {
+      "description": "Partial gamification configuration layer.",
+      "type": "object",
+      "properties": {
+        "leaderboards": {
+          "description": "Override leaderboard mode.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LeaderboardMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "description": "Override gamification mode.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GameMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "season_weeks": {
+          "description": "Override season length in weeks.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "streaks": {
+          "description": "Partial streak overrides.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StreakLayer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "GameMode": {
+      "description": "Gamification mode.",
+      "oneOf": [
+        {
+          "description": "Emphasize shared coverage and team milestones.",
+          "type": "string",
+          "enum": [
+            "cooperative"
+          ]
+        },
+        {
+          "description": "Emphasize competitive quests and bounties.",
+          "type": "string",
+          "enum": [
+            "competitive"
+          ]
+        }
+      ]
+    },
+    "GateCondition": {
+      "description": "Trigger thresholds for a merge gate rule.",
+      "type": "object",
+      "properties": {
+        "ai_share_gte": {
+          "description": "Trigger when AI-written share is at or above this fraction (0..=1).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "or_size_gte": {
+          "description": "Trigger when total changed lines are at or above this count.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0.0
+        }
+      }
+    },
+    "GateMode": {
+      "description": "Merge gate enforcement mode, ordered from most permissive to strictest.",
+      "oneOf": [
+        {
+          "description": "Gate disabled.",
+          "type": "string",
+          "enum": [
+            "off"
+          ]
+        },
+        {
+          "description": "Check passes and posts guidance only.",
+          "type": "string",
+          "enum": [
+            "advisory"
+          ]
+        },
+        {
+          "description": "Check warns/blocks unless bypassed or self-check completed.",
+          "type": "string",
+          "enum": [
+            "soft_block"
+          ]
+        },
+        {
+          "description": "Check blocks merge until comprehension requirements pass.",
+          "type": "string",
+          "enum": [
+            "hard_block"
+          ]
+        }
+      ]
+    },
+    "GateRule": {
+      "description": "A path-scoped merge gate rule.",
+      "type": "object",
+      "required": [
+        "mode",
+        "name",
+        "paths"
+      ],
+      "properties": {
+        "bypass": {
+          "description": "Optional bypass configuration.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/BypassPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "description": "Gate enforcement mode.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/GateMode"
+            }
+          ]
+        },
+        "name": {
+          "description": "Human-readable gate rule identifier.",
+          "type": "string"
+        },
+        "paths": {
+          "description": "Path globs matched by this gate.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "when": {
+          "description": "Optional trigger condition.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GateCondition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "LeaderboardMode": {
+      "description": "Leaderboard visibility mode.",
+      "oneOf": [
+        {
+          "description": "Disable leaderboards.",
+          "type": "string",
+          "enum": [
+            "none"
+          ]
+        },
+        {
+          "description": "Show team-level aggregates only.",
+          "type": "string",
+          "enum": [
+            "team_only"
+          ]
+        },
+        {
+          "description": "Include only members who explicitly opted in.",
+          "type": "string",
+          "enum": [
+            "individual_opt_in"
+          ]
+        }
+      ]
+    },
+    "LlmLayer": {
+      "description": "Partial LLM configuration layer (maps merge key by key).",
+      "type": "object",
+      "properties": {
+        "key_env": {
+          "description": "Override the API key environment variable name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "models": {
+          "description": "Model tier entries to merge key by key.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "monthly_budget_usd": {
+          "description": "Override the monthly spend cap in USD.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "provider": {
+          "description": "Override the LLM provider.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LlmProvider"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "LlmProvider": {
+      "description": "Supported LLM providers.",
+      "oneOf": [
+        {
+          "description": "Anthropic Claude API.",
+          "type": "string",
+          "enum": [
+            "anthropic"
+          ]
+        },
+        {
+          "description": "`OpenAI` API.",
+          "type": "string",
+          "enum": [
+            "openai"
+          ]
+        },
+        {
+          "description": "Azure `OpenAI` Service.",
+          "type": "string",
+          "enum": [
+            "azure_openai"
+          ]
+        },
+        {
+          "description": "AWS Bedrock.",
+          "type": "string",
+          "enum": [
+            "bedrock"
+          ]
+        },
+        {
+          "description": "Google Gemini API.",
+          "type": "string",
+          "enum": [
+            "gemini"
+          ]
+        },
+        {
+          "description": "Local Ollama server (OpenAI-compatible).",
+          "type": "string",
+          "enum": [
+            "ollama"
+          ]
+        }
+      ]
+    },
+    "NotifyChannel": {
+      "description": "Notification channel.",
+      "oneOf": [
+        {
+          "description": "Slack workspace digest.",
+          "type": "string",
+          "enum": [
+            "slack"
+          ]
+        },
+        {
+          "description": "Microsoft Teams channel.",
+          "type": "string",
+          "enum": [
+            "teams"
+          ]
+        },
+        {
+          "description": "Discord channel.",
+          "type": "string",
+          "enum": [
+            "discord"
+          ]
+        }
+      ]
+    },
+    "NotifyLayer": {
+      "description": "Partial notification configuration layer.",
+      "type": "object",
+      "properties": {
+        "channel": {
+          "description": "Override notification channel.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/NotifyChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "digest": {
+          "description": "Override digest cadence.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DigestCadence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "working_week": {
+          "description": "Replace working week days.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/Weekday"
+          }
+        },
+        "working_week_add": {
+          "description": "Append working week days.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/Weekday"
+          }
+        }
+      }
+    },
+    "Platform": {
+      "description": "Code hosting platform integration.",
+      "oneOf": [
+        {
+          "description": "GitHub (App or Action mode).",
+          "type": "string",
+          "enum": [
+            "github"
+          ]
+        },
+        {
+          "description": "GitLab (cloud or self-managed).",
+          "type": "string",
+          "enum": [
+            "gitlab"
+          ]
+        },
+        {
+          "description": "Bitbucket.",
+          "type": "string",
+          "enum": [
+            "bitbucket"
+          ]
+        },
+        {
+          "description": "Azure DevOps (cloud or server).",
+          "type": "string",
+          "enum": [
+            "azure_devops"
+          ]
+        }
+      ]
+    },
+    "Preset": {
+      "description": "Built-in policy preset names.",
+      "oneOf": [
+        {
+          "description": "Fast-moving startup defaults (lighter thresholds, still private by default).",
+          "type": "string",
+          "enum": [
+            "startup"
+          ]
+        },
+        {
+          "description": "Recommended defaults for most teams.",
+          "type": "string",
+          "enum": [
+            "balanced"
+          ]
+        },
+        {
+          "description": "Stricter thresholds and review gates for regulated environments.",
+          "type": "string",
+          "enum": [
+            "regulated"
+          ]
+        }
+      ]
+    },
+    "QuestionType": {
+      "description": "Supported self-check question formats.",
+      "oneOf": [
+        {
+          "description": "Ask the developer to explain intent or behaviour.",
+          "type": "string",
+          "enum": [
+            "explain"
+          ]
+        },
+        {
+          "description": "Ask the developer to predict runtime output or state transitions.",
+          "type": "string",
+          "enum": [
+            "predict_output"
+          ]
+        },
+        {
+          "description": "Ask the developer to locate a bug or edge case.",
+          "type": "string",
+          "enum": [
+            "spot_the_bug"
+          ]
+        }
+      ]
+    },
+    "ScoringLayer": {
+      "description": "Partial scoring configuration layer.",
+      "type": "object",
+      "properties": {
+        "critical_paths": {
+          "description": "Replace critical path globs.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "critical_paths_add": {
+          "description": "Append critical path globs.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "criticality_weights": {
+          "description": "Criticality weight overrides to merge key by key.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CriticalityWeightsLayer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expert_threshold": {
+          "description": "Override expert score threshold `theta`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "half_life_days": {
+          "description": "Override forgetting half-life in days.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "min_experts": {
+          "description": "Override minimum experts per critical module `E`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "tau": {
+          "description": "Override saturation constant `tau`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "weights": {
+          "description": "Per-signal-kind weight overrides to merge key by key.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      }
+    },
+    "SelfCheckLayer": {
+      "description": "Partial self-check configuration layer.",
+      "type": "object",
+      "properties": {
+        "answerer": {
+          "description": "Override who answers the self-check.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Answerer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "language": {
+          "description": "Override language code.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "questions": {
+          "description": "Override question count.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "time_box_seconds": {
+          "description": "Override optional time box in seconds.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "types": {
+          "description": "Replace question formats.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/QuestionType"
+          }
+        },
+        "types_add": {
+          "description": "Append question formats.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/QuestionType"
+          }
+        }
+      }
+    },
+    "StreakLayer": {
+      "description": "Partial streak configuration layer.",
+      "type": "object",
+      "properties": {
+        "grace_days": {
+          "description": "Override grace days.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "respect_working_week": {
+          "description": "Override whether working week days are respected.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "VisibilityLayer": {
+      "description": "Partial visibility configuration layer.",
+      "type": "object",
+      "properties": {
+        "individual": {
+          "description": "Override individual visibility level.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/VisibilityLevel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "require_consent": {
+          "description": "Override whether per-member consent is required.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "VisibilityLevel": {
+      "description": "Individual score visibility level, ordered from strictest to widest.",
+      "oneOf": [
+        {
+          "description": "Visible only to the individual developer (non-negotiable default).",
+          "type": "string",
+          "enum": [
+            "private"
+          ]
+        },
+        {
+          "description": "Visible to the member's team (with consent).",
+          "type": "string",
+          "enum": [
+            "team"
+          ]
+        },
+        {
+          "description": "Visible to team leads and admins (with consent).",
+          "type": "string",
+          "enum": [
+            "lead"
+          ]
+        },
+        {
+          "description": "Public across the organization (with consent).",
+          "type": "string",
+          "enum": [
+            "public"
+          ]
+        }
+      ]
+    },
+    "Weekday": {
+      "description": "Day of the working week.",
+      "oneOf": [
+        {
+          "description": "Monday.",
+          "type": "string",
+          "enum": [
+            "mon"
+          ]
+        },
+        {
+          "description": "Tuesday.",
+          "type": "string",
+          "enum": [
+            "tue"
+          ]
+        },
+        {
+          "description": "Wednesday.",
+          "type": "string",
+          "enum": [
+            "wed"
+          ]
+        },
+        {
+          "description": "Thursday.",
+          "type": "string",
+          "enum": [
+            "thu"
+          ]
+        },
+        {
+          "description": "Friday.",
+          "type": "string",
+          "enum": [
+            "fri"
+          ]
+        },
+        {
+          "description": "Saturday.",
+          "type": "string",
+          "enum": [
+            "sat"
+          ]
+        },
+        {
+          "description": "Sunday.",
+          "type": "string",
+          "enum": [
+            "sun"
+          ]
+        }
+      ]
+    }
+  }
+}

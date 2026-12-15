@@ -8,6 +8,7 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 
 - Cargo workspace with nine crates: `fogline-core`, `fogline-git`, `fogline-parse`, `fogline-llm`, `fogline-platforms`, `fogline-store`, `fogline-mcp`, `fogline-cli`, `fogline-wasm`.
 - `fogline-core`: signal kinds with default weights, the Balanced scoring policy, time and change decay, saturating score, Understanding Coverage and comprehension debt, with property tests.
+- `fogline-core::policy`: typed policy model (`Policy`, `PolicyLayer`), `startup`/`balanced`/`regulated` presets, cascade resolver (`preset -> org -> team -> repo -> path`), `_add` list append and map key-by-key merge semantics, `OrgFloor` enforcement, per-key provenance, and committed `schemas/fogline-policy.schema.json`.
 - `fogline` CLI skeleton with `demo` (working) and planned `scan`, `map`, `brief`, `check`, `policy`, `mcp` and `hook` commands.
 - Project plan (`docs/PLAN.md`), agent rules (`AGENTS.md`), CI, issue forms and dev container.
 - `fixtures/`: four deterministic `git fast-import` sample repositories with `expected.json` known answers (`git-ai-notes`, `ai-trailers`, `single-expert-critical`, `multi-language`).

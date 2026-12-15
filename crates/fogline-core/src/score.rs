@@ -1,6 +1,6 @@
 //! The scoring model. Formulas are documented in `docs/PLAN.md` ("Scoring engine").
 
-use crate::{ScoringPolicy, Signal};
+use crate::{ScoringConfig, ScoringPolicy, Signal, SignalKind};
 
 /// Forgetting: weight left after `age_days` with the given half-life.
 #[must_use]
@@ -22,21 +22,37 @@ pub fn change_decay(lines_changed_since: u64, module_size_lines: u64) -> f64 {
     (1.0 - ratio).max(0.0)
 }
 
-/// Raw evidence: the weighted, decayed sum of a person's signals on one module.
-///
-/// Uses [`SignalKind::default_weight`](crate::SignalKind::default_weight) until per-kind
-/// policy overrides land with the policy file parser (task P1-02).
-#[must_use]
-pub fn evidence(signals: &[Signal], module_size_lines: u64, policy: &ScoringPolicy) -> f64 {
+fn weighted_evidence(
+    signals: &[Signal],
+    module_size_lines: u64,
+    half_life_days: f64,
+    weight_of: impl Fn(SignalKind) -> f64,
+) -> f64 {
     signals
         .iter()
         .map(|s| {
-            s.kind.default_weight()
+            weight_of(s.kind)
                 * s.quality.clamp(0.0, 1.0)
-                * time_decay(s.age_days, policy.half_life_days)
+                * time_decay(s.age_days, half_life_days)
                 * change_decay(s.lines_changed_since, module_size_lines)
         })
         .sum()
+}
+
+/// Raw evidence: the weighted, decayed sum of a person's signals on one module using default weights.
+#[must_use]
+pub fn evidence(signals: &[Signal], module_size_lines: u64, policy: &ScoringPolicy) -> f64 {
+    weighted_evidence(signals, module_size_lines, policy.half_life_days, SignalKind::default_weight)
+}
+
+/// Raw evidence using a resolved [`ScoringConfig`], honoring per-signal-kind weight overrides.
+#[must_use]
+pub fn evidence_with_config(
+    signals: &[Signal],
+    module_size_lines: u64,
+    config: &ScoringConfig,
+) -> f64 {
+    weighted_evidence(signals, module_size_lines, config.half_life_days, |k| config.weight_for(k))
 }
 
 /// Squash raw evidence into a 0–1 understanding score.

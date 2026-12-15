@@ -1,10 +1,16 @@
 //! Signals: the append-only evidence that someone engaged with a module.
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 /// The kind of engagement a [`Signal`] records.
 ///
 /// Default weights follow the *Balanced* preset. Every weight can be
 /// overridden by policy; these are only the starting point.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum SignalKind {
     /// Merged fix linked to an incident in the module.
     IncidentFix,
@@ -31,6 +37,39 @@ pub enum SignalKind {
 }
 
 impl SignalKind {
+    /// All signal kinds in canonical order.
+    pub const ALL: [Self; 11] = [
+        Self::IncidentFix,
+        Self::AuthoredHuman,
+        Self::ExplainBack,
+        Self::ReviewSubstantive,
+        Self::EditedAiCode,
+        Self::AnsweredQuestion,
+        Self::TeachBack,
+        Self::RecordedDecision,
+        Self::AuthoredAiAccepted,
+        Self::BriefRead,
+        Self::ApproveOnly,
+    ];
+
+    /// Snake-case identifier matching the serialized policy key.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::IncidentFix => "incident_fix",
+            Self::AuthoredHuman => "authored_human",
+            Self::ExplainBack => "explain_back",
+            Self::ReviewSubstantive => "review_substantive",
+            Self::EditedAiCode => "edited_ai_code",
+            Self::AnsweredQuestion => "answered_question",
+            Self::TeachBack => "teach_back",
+            Self::RecordedDecision => "recorded_decision",
+            Self::AuthoredAiAccepted => "authored_ai_accepted",
+            Self::BriefRead => "brief_read",
+            Self::ApproveOnly => "approve_only",
+        }
+    }
+
     /// Default weight under the Balanced preset.
     #[must_use]
     pub const fn default_weight(self) -> f64 {

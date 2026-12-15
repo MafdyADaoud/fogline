@@ -1,0 +1,611 @@
+//! Typed configuration model for `.fogline.yml` and team/org policy layers.
+
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::SignalKind;
+
+/// Built-in policy preset names.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[derive(Default)]
+pub enum Preset {
+    /// Fast-moving startup defaults (lighter thresholds, still private by default).
+    Startup,
+    /// Recommended defaults for most teams.
+    #[default]
+    Balanced,
+    /// Stricter thresholds and review gates for regulated environments.
+    Regulated,
+}
+
+/// Code hosting platform integration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Platform {
+    /// GitHub (App or Action mode).
+    #[default]
+    Github,
+    /// GitLab (cloud or self-managed).
+    Gitlab,
+    /// Bitbucket.
+    Bitbucket,
+    /// Azure DevOps (cloud or server).
+    AzureDevops,
+}
+
+/// Deployment mode for Fogline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DeploymentMode {
+    /// Hosted Fogline `SaaS`.
+    Saas,
+    /// Stateless CI/CLI mode sending no code off the runner.
+    #[default]
+    CiOnly,
+    /// Self-hosted server mode.
+    SelfHosted,
+}
+
+/// Supported LLM providers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LlmProvider {
+    /// Anthropic Claude API.
+    #[default]
+    Anthropic,
+    /// `OpenAI` API.
+    Openai,
+    /// Azure `OpenAI` Service.
+    AzureOpenai,
+    /// AWS Bedrock.
+    Bedrock,
+    /// Google Gemini API.
+    Gemini,
+    /// Local Ollama server (OpenAI-compatible).
+    Ollama,
+}
+
+/// Resolved LLM configuration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct LlmPolicy {
+    /// Active LLM provider.
+    pub provider: LlmProvider,
+    /// Name of the environment variable holding the provider API key.
+    pub key_env: String,
+    /// Model tier mapping (for example `triage`, `questions`, `judge`).
+    pub models: BTreeMap<String, String>,
+    /// Monthly LLM spend cap in USD.
+    pub monthly_budget_usd: f64,
+}
+
+/// Partial LLM configuration layer (maps merge key by key).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct LlmLayer {
+    /// Override the LLM provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<LlmProvider>,
+    /// Override the API key environment variable name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_env: Option<String>,
+    /// Model tier entries to merge key by key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub models: Option<BTreeMap<String, String>>,
+    /// Override the monthly spend cap in USD.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monthly_budget_usd: Option<f64>,
+}
+
+/// Individual score visibility level, ordered from strictest to widest.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    Default,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum VisibilityLevel {
+    /// Visible only to the individual developer (non-negotiable default).
+    #[default]
+    Private,
+    /// Visible to the member's team (with consent).
+    Team,
+    /// Visible to team leads and admins (with consent).
+    Lead,
+    /// Public across the organization (with consent).
+    Public,
+}
+
+/// Resolved visibility and consent policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct VisibilityPolicy {
+    /// Maximum visibility of individual scores, answers and XP.
+    pub individual: VisibilityLevel,
+    /// Whether per-member opt-in consent is required before sharing beyond `private`.
+    pub require_consent: bool,
+}
+
+/// Partial visibility configuration layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct VisibilityLayer {
+    /// Override individual visibility level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub individual: Option<VisibilityLevel>,
+    /// Override whether per-member consent is required.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require_consent: Option<bool>,
+}
+
+/// Supported self-check question formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QuestionType {
+    /// Ask the developer to explain intent or behaviour.
+    Explain,
+    /// Ask the developer to predict runtime output or state transitions.
+    PredictOutput,
+    /// Ask the developer to locate a bug or edge case.
+    SpotTheBug,
+}
+
+/// Who answers self-checks on a pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Answerer {
+    /// Pull request author.
+    #[default]
+    Author,
+    /// Pull request reviewer.
+    Reviewer,
+    /// Both author and reviewer.
+    Both,
+}
+
+/// Resolved self-check configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SelfCheckPolicy {
+    /// Number of questions asked per self-check.
+    pub questions: u32,
+    /// Enabled question formats.
+    pub types: Vec<QuestionType>,
+    /// Who answers the self-check.
+    pub answerer: Answerer,
+    /// Optional time limit in seconds (`None` = untimed).
+    pub time_box_seconds: Option<u32>,
+    /// ISO language code for questions and feedback (`en`, `ar`, ...).
+    pub language: String,
+}
+
+/// Partial self-check configuration layer.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct SelfCheckLayer {
+    /// Override question count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub questions: Option<u32>,
+    /// Replace question formats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub types: Option<Vec<QuestionType>>,
+    /// Append question formats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub types_add: Option<Vec<QuestionType>>,
+    /// Override who answers the self-check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answerer: Option<Answerer>,
+    /// Override optional time box in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_box_seconds: Option<u32>,
+    /// Override language code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+}
+
+/// Merge gate enforcement mode, ordered from most permissive to strictest.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    Default,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum GateMode {
+    /// Gate disabled.
+    Off,
+    /// Check passes and posts guidance only.
+    #[default]
+    Advisory,
+    /// Check warns/blocks unless bypassed or self-check completed.
+    SoftBlock,
+    /// Check blocks merge until comprehension requirements pass.
+    HardBlock,
+}
+
+/// Trigger thresholds for a merge gate rule.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct GateCondition {
+    /// Trigger when AI-written share is at or above this fraction (0..=1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_share_gte: Option<f64>,
+    /// Trigger when total changed lines are at or above this count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub or_size_gte: Option<u32>,
+}
+
+/// Bypass policy for a merge gate rule.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct BypassPolicy {
+    /// Roles permitted to invoke `/fogline bypass <reason>`.
+    #[serde(default)]
+    pub roles: Vec<String>,
+    /// Whether an audit reason is mandatory on bypass.
+    #[serde(default)]
+    pub reason_required: bool,
+}
+
+/// A path-scoped merge gate rule.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct GateRule {
+    /// Human-readable gate rule identifier.
+    pub name: String,
+    /// Path globs matched by this gate.
+    pub paths: Vec<String>,
+    /// Optional trigger condition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<GateCondition>,
+    /// Gate enforcement mode.
+    pub mode: GateMode,
+    /// Optional bypass configuration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bypass: Option<BypassPolicy>,
+}
+
+/// Weights for computing module criticality (Formula 4 in `docs/PLAN.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CriticalityWeights {
+    /// Weight `a` applied to normalised churn.
+    pub churn: f64,
+    /// Weight `b` applied to normalised incidents.
+    pub incidents: f64,
+    /// Weight `c` applied to normalised fan-in.
+    pub fanin: f64,
+}
+
+/// Partial criticality weights layer (merges field by field).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct CriticalityWeightsLayer {
+    /// Override churn weight `a`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub churn: Option<f64>,
+    /// Override incident weight `b`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incidents: Option<f64>,
+    /// Override fan-in weight `c`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fanin: Option<f64>,
+}
+
+/// Resolved scoring configuration including signal weights, criticality weights and critical path globs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ScoringConfig {
+    /// Days for a signal's weight to halve (forgetting half-life `H`).
+    pub half_life_days: f64,
+    /// Saturation constant `tau`.
+    pub tau: f64,
+    /// Score at or above which a person counts as an expert (`theta`).
+    pub expert_threshold: f64,
+    /// Minimum experts a critical module needs (`E`).
+    pub min_experts: u32,
+    /// Glob patterns for modules forced critical regardless of heuristics.
+    pub critical_paths: Vec<String>,
+    /// Per-signal-kind weights `w`.
+    pub weights: BTreeMap<SignalKind, f64>,
+    /// Weights `a`, `b`, `c` for module criticality.
+    pub criticality_weights: CriticalityWeights,
+}
+
+impl ScoringConfig {
+    /// Look up the effective weight `w` for a [`SignalKind`], falling back to its preset default.
+    #[must_use]
+    pub fn weight_for(&self, kind: SignalKind) -> f64 {
+        self.weights.get(&kind).copied().unwrap_or_else(|| kind.default_weight())
+    }
+
+    /// Extract the lightweight [`crate::ScoringPolicy`] constants used by core scoring functions.
+    #[must_use]
+    pub const fn to_scoring_policy(&self) -> crate::ScoringPolicy {
+        crate::ScoringPolicy {
+            half_life_days: self.half_life_days,
+            tau: self.tau,
+            expert_threshold: self.expert_threshold,
+            min_experts: self.min_experts,
+        }
+    }
+}
+
+/// Partial scoring configuration layer.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct ScoringLayer {
+    /// Override forgetting half-life in days.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub half_life_days: Option<f64>,
+    /// Override saturation constant `tau`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tau: Option<f64>,
+    /// Override expert score threshold `theta`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expert_threshold: Option<f64>,
+    /// Override minimum experts per critical module `E`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_experts: Option<u32>,
+    /// Replace critical path globs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub critical_paths: Option<Vec<String>>,
+    /// Append critical path globs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub critical_paths_add: Option<Vec<String>>,
+    /// Per-signal-kind weight overrides to merge key by key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weights: Option<BTreeMap<SignalKind, f64>>,
+    /// Criticality weight overrides to merge key by key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub criticality_weights: Option<CriticalityWeightsLayer>,
+}
+
+/// Gamification mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GameMode {
+    /// Emphasize shared coverage and team milestones.
+    #[default]
+    Cooperative,
+    /// Emphasize competitive quests and bounties.
+    Competitive,
+}
+
+/// Leaderboard visibility mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LeaderboardMode {
+    /// Disable leaderboards.
+    None,
+    /// Show team-level aggregates only.
+    #[default]
+    TeamOnly,
+    /// Include only members who explicitly opted in.
+    IndividualOptIn,
+}
+
+/// Streak calculation policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StreakPolicy {
+    /// Whether non-working days are excluded from streak breaks.
+    pub respect_working_week: bool,
+    /// Grace days allowed per streak window.
+    pub grace_days: u32,
+}
+
+/// Partial streak configuration layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct StreakLayer {
+    /// Override whether working week days are respected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub respect_working_week: Option<bool>,
+    /// Override grace days.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grace_days: Option<u32>,
+}
+
+/// Resolved gamification policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GamePolicy {
+    /// Cooperative or competitive gamification mode.
+    pub mode: GameMode,
+    /// Leaderboard visibility mode.
+    pub leaderboards: LeaderboardMode,
+    /// Length of a season in weeks.
+    pub season_weeks: u32,
+    /// Streak behaviour.
+    pub streaks: StreakPolicy,
+}
+
+/// Partial gamification configuration layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct GameLayer {
+    /// Override gamification mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<GameMode>,
+    /// Override leaderboard mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaderboards: Option<LeaderboardMode>,
+    /// Override season length in weeks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub season_weeks: Option<u32>,
+    /// Partial streak overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streaks: Option<StreakLayer>,
+}
+
+/// Notification channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NotifyChannel {
+    /// Slack workspace digest.
+    Slack,
+    /// Microsoft Teams channel.
+    Teams,
+    /// Discord channel.
+    Discord,
+}
+
+/// Digest cadence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DigestCadence {
+    /// Digests disabled.
+    Off,
+    /// Daily digest.
+    Daily,
+    /// Weekly digest.
+    #[default]
+    Weekly,
+}
+
+/// Day of the working week.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Weekday {
+    /// Monday.
+    Mon,
+    /// Tuesday.
+    Tue,
+    /// Wednesday.
+    Wed,
+    /// Thursday.
+    Thu,
+    /// Friday.
+    Fri,
+    /// Saturday.
+    Sat,
+    /// Sunday.
+    Sun,
+}
+
+/// Resolved notification policy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct NotifyPolicy {
+    /// Optional chat channel for team-level digests.
+    pub channel: Option<NotifyChannel>,
+    /// Digest frequency.
+    pub digest: DigestCadence,
+    /// Configured working days for quiet-hours and streak calculations.
+    pub working_week: Vec<Weekday>,
+}
+
+/// Partial notification configuration layer.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct NotifyLayer {
+    /// Override notification channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<NotifyChannel>,
+    /// Override digest cadence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest: Option<DigestCadence>,
+    /// Replace working week days.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_week: Option<Vec<Weekday>>,
+    /// Append working week days.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_week_add: Option<Vec<Weekday>>,
+}
+
+/// Resolved data retention and storage policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DataPolicy {
+    /// Signal and history retention window in months.
+    pub retention_months: u32,
+    /// Whether source code snippets may be stored (must default to `false`).
+    pub store_snippets: bool,
+}
+
+/// Partial data retention configuration layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct DataLayer {
+    /// Override retention months.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retention_months: Option<u32>,
+    /// Override snippet storage setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store_snippets: Option<bool>,
+}
+
+/// Complete resolved policy produced by cascading preset and layers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Policy {
+    /// Schema version (currently `1`).
+    pub version: u32,
+    /// Base preset name.
+    pub preset: Preset,
+    /// Code hosting platform.
+    pub platform: Platform,
+    /// Deployment mode.
+    pub mode: DeploymentMode,
+    /// LLM provider, model tiers and budget cap.
+    pub llm: LlmPolicy,
+    /// Visibility and consent defaults.
+    pub visibility: VisibilityPolicy,
+    /// Self-check configuration.
+    pub selfcheck: SelfCheckPolicy,
+    /// Path-scoped merge gates.
+    pub gates: Vec<GateRule>,
+    /// Scoring parameters, signal weights and critical path globs.
+    pub scoring: ScoringConfig,
+    /// Gamification settings.
+    pub game: GamePolicy,
+    /// Team notification settings.
+    pub notify: NotifyPolicy,
+    /// Data retention and snippet storage rules.
+    pub data: DataPolicy,
+}
+
+/// Sparse policy layer used in `.fogline.yml`, org/team policies and path overrides.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct PolicyLayer {
+    /// Schema version (currently `1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u32>,
+    /// Base preset selected by this layer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<Preset>,
+    /// Code hosting platform override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<Platform>,
+    /// Deployment mode override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<DeploymentMode>,
+    /// Partial LLM overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llm: Option<LlmLayer>,
+    /// Partial visibility overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<VisibilityLayer>,
+    /// Partial self-check overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selfcheck: Option<SelfCheckLayer>,
+    /// Replace merge gate rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gates: Option<Vec<GateRule>>,
+    /// Append merge gate rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gates_add: Option<Vec<GateRule>>,
+    /// Partial scoring overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scoring: Option<ScoringLayer>,
+    /// Partial gamification overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game: Option<GameLayer>,
+    /// Partial notification overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify: Option<NotifyLayer>,
+    /// Partial data retention overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<DataLayer>,
+}
