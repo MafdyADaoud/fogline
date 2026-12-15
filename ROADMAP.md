@@ -35,7 +35,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
   - Module boundaries match the fixtures' expected lists
 - [ ] **P1-05** Scoring engine (formulas 1–6)
   - Property tests from "Scoring engine" pass; golden tests on fixtures
-- [ ] **P1-06** `fogline-store` SQLite schema and migrations for local mode
+- [x] **P1-06** `fogline-store` SQLite schema and migrations for local mode
   - Re-running a scan is idempotent
 - [ ] **P1-07** CLI: `fogline scan`, `fogline map --html`, `fogline policy validate|explain`
   - 20,000-commit, 5,000-file repo scans in under 60 seconds on a typical laptop (target)

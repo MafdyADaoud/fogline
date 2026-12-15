@@ -14,6 +14,15 @@ publish = false
 
 [dependencies]
 fogline-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
+# Patched SQLite (RUSTSEC-2026-0459); sqlx-sqlite 0.9.1 accepts libsqlite3-sys < 0.41.
+libsqlite3-sys = { version = "0.39.1", default-features = false, features = ["bundled"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }
 
 [lints]
 workspace = true
