@@ -1,7 +1,17 @@
 //! # fogline-store
 //!
-//! Storage: `SQLite` for the local CLI, `Postgres` for hosted deployments.
-//!
-//! Status: scaffold. Implementation is tracked as task P1-06 in `docs/PLAN.md`.
+//! Storage: `SQLite` with embedded migrations for local CLI/CI scans, enforcing
+//! idempotent writes and privacy-checked score queries (`visible_scores`).
+
+mod error;
+mod models;
+mod sqlite;
 
 pub use fogline_core as core;
+
+pub use error::StoreError;
+pub use models::{
+    CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord, MemberRole, ModuleRecord,
+    RepoRecord, ScoreScope, SignalRecord, ViewerContext, VisibleScore,
+};
+pub use sqlite::SqliteStore;
