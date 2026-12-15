@@ -14,4 +14,4 @@ pub use models::{
     CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord, MemberRole, ModuleRecord,
     RepoRecord, ScoreScope, SignalRecord, ViewerContext, VisibleScore,
 };
-pub use sqlite::SqliteStore;
+pub use sqlite::{ScanWriter, SqliteStore};

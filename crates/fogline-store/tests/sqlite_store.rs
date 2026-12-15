@@ -321,3 +321,83 @@ async fn rescans_never_reset_consent_or_role() {
     assert!(member.consent.leaderboards_opt_in);
     assert_eq!(member.role, MemberRole::Lead, "role survives the rescan");
 }
+
+async fn table_counts(store: &SqliteStore) -> Vec<u64> {
+    let mut counts = Vec::new();
+    for table in ["repos", "members", "modules", "commits", "signals", "comprehension_scores"] {
+        counts.push(store.count_rows(table).await.expect("count rows"));
+    }
+    counts
+}
+
+#[tokio::test]
+async fn a_failed_scan_leaves_the_previous_scan_intact() {
+    let db = TempDbPath::new("atomic");
+    let store = SqliteStore::open_path(&db.path).await.expect("open db");
+    seed_scan(&store, 1).await;
+    let before = table_counts(&store).await;
+
+    {
+        let mut writer = store.begin_scan().await.expect("begin scan");
+        let repo_id = writer
+            .upsert_repo(&RepoRecord {
+                id: "repo-other".to_string(),
+                root_path: "/repos/other".to_string(),
+                name: "other".to_string(),
+                default_branch: "main".to_string(),
+                deployment_mode: "ci_only".to_string(),
+            })
+            .await
+            .expect("upsert repo in batch");
+        writer
+            .upsert_commit(&CommitRecord {
+                repo_id,
+                sha: "def5678".to_string(),
+                author_member_id: None,
+                committed_at: 1_765_000_500,
+                ai_lines: 3,
+                human_lines: 0,
+                unknown_lines: 0,
+                attribution_source: "trailer".to_string(),
+            })
+            .await
+            .expect("upsert commit in batch");
+        // Injected failure halfway through: the module does not exist, so the
+        // foreign key check rejects this signal.
+        let failed = writer
+            .record_signal(&SignalRecord {
+                id: "sig-broken".to_string(),
+                member_id: "alice-1".to_string(),
+                module_id: "no-such-module".to_string(),
+                kind: SignalKind::AuthoredAiAccepted,
+                quality: Some(1.0),
+                occurred_at: 1_765_000_500,
+                source_ref: "git:def5678:src:ai".to_string(),
+                evidence_json: "{}".to_string(),
+            })
+            .await;
+        assert!(failed.is_err(), "the injected failure must surface as an error");
+        // The writer is dropped here without `commit`, as after a crash.
+    }
+
+    assert_eq!(table_counts(&store).await, before, "a failed scan must not leave partial rows");
+}
+
+#[tokio::test]
+async fn a_committed_scan_writer_is_visible() {
+    let db = TempDbPath::new("commit");
+    let store = SqliteStore::open_path(&db.path).await.expect("open db");
+    let mut writer = store.begin_scan().await.expect("begin scan");
+    writer
+        .upsert_repo(&RepoRecord {
+            id: "repo-a".to_string(),
+            root_path: "/repos/a".to_string(),
+            name: "a".to_string(),
+            default_branch: "main".to_string(),
+            deployment_mode: "ci_only".to_string(),
+        })
+        .await
+        .expect("upsert repo");
+    writer.commit().await.expect("commit");
+    assert_eq!(store.count_rows("repos").await.expect("count"), 1);
+}
