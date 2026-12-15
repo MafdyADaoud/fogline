@@ -123,7 +123,7 @@ Every event that shows someone engaging with a module becomes one row in `signal
 1. [Git AI](https://github.com/acunniffe/git-ai) notes under `refs/notes/ai`: line-level and agent-reported, the most accurate.
 2. Other git-notes provenance formats through small adapters.
 3. `Co-authored-by` trailers naming an AI agent: the whole commit is marked AI-assisted.
-4. Otherwise `unknown`. Never guess per line with a classifier; unknown lines count as neutral.
+4. Otherwise `unknown`. Never guess per line with a classifier. Unknown lines count as neutral in AI share and earn the lower-weight `authored_unknown` signal (decided in #65).
 
 **Signal kinds and default weights (Balanced preset):**
 
@@ -131,6 +131,7 @@ Every event that shows someone engaging with a module becomes one row in `signal
 | --- | --- | --- | --- |
 | `incident_fix` | Merged fix linked to an incident | 1.0 | 1 |
 | `authored_human` | Human-written lines in a commit | 1.0 | Share of the module touched |
+| `authored_unknown` | Lines with no attribution data (no AI note or trailer) | 0.5 | Share of the module touched |
 | `explain_back` | Self-check on a PR | 0.9 | LLM grade |
 | `review_substantive` | Review comments | 0.7 | LLM judge of substance; "LGTM" = 0 |
 | `edited_ai_code` | Human later changes AI-written lines | 0.6 | Share of lines changed |
