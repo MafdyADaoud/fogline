@@ -6,7 +6,7 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 
 ### Added
 
-- Cargo workspace with nine crates: `fogline-core`, `fogline-git`, `fogline-parse`, `fogline-llm`, `fogline-platforms`, `fogline-store`, `fogline-mcp`, `fogline-cli`, `fogline-wasm`.
+- Cargo workspace with nine crates: `fogline-core`, `fogline-git`, `fogline-parse`, `fogline-llm`, `fogline-platforms`, `fogline-store`, `fogline-mcp`, `fogline` (the CLI, in `crates/fogline-cli`), `fogline-wasm`.
 - `fogline-core`: signal kinds with default weights, the Balanced scoring policy, time and change decay, saturating score, Understanding Coverage and comprehension debt, with property tests.
 - `fogline-core::score`: completed formulas 1–6 (`is_expert`, `count_experts`, `criticality`, `is_critical`, `member_score`, `evaluate_module`, `evaluate_repo`), `proptest` property suite, and golden fixture snapshot tests.
 - `fogline-core::policy`: typed policy model (`Policy`, `PolicyLayer`), `startup`/`balanced`/`regulated` presets, cascade resolver (`preset -> org -> team -> repo -> path`), `_add` list append and map key-by-key merge semantics, `OrgFloor` enforcement, per-key provenance, and committed `schemas/fogline-policy.schema.json`.
@@ -18,14 +18,15 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 - CI and Release workflows: added `rustsec/audit-check` (`cargo audit`) to PR CI and `.github/workflows/release.yml` building keyless Cosign-signed binaries for Linux, macOS (`aarch64` & `x86_64`), and Windows.
 - `fogline-wasm`: `wasm-bindgen` `cdylib`/`rlib` wrapper over `fogline-core` (`evaluateRepo`, `evaluateModule`, `memberScore`, `resolvePolicy`, `balancedScoringConfig`) with native-vs-WASM parity tests across all four fixtures.
 - `fogline-parse`: `tree-sitter` parsers for Rust, TypeScript, JavaScript, Python, C#, Go and Java, logical module boundary detection, and cross-module import fan-in.
-- `fogline-cli`: working `fogline scan` (git history walk + tree-sitter modules + scoring + idempotent local SQLite store at `.fogline/fogline.db`), `fogline map --html` (self-contained fog-of-war HTML report), and `fogline policy validate|explain`.
+- `fogline` CLI (`crates/fogline-cli`): working `fogline scan` (git history walk + tree-sitter modules + scoring + idempotent local SQLite store at `.fogline/fogline.db`), `fogline map --html` (self-contained fog-of-war HTML report), and `fogline policy validate|explain`.
 - Release workflow: third-party actions pinned to commit SHAs (#61), static musl Linux binaries for x86_64 and Arm64, a CycloneDX SBOM per release, and 0.x tags published as pre-releases.
 - `authored_unknown` signal (weight 0.5): lines with no attribution data now earn credit, so repositories without Git AI notes or AI trailers no longer score every member 0 (#65).
 - `fogline scan` writes each scan in one transaction, so an interrupted scan keeps the previous results, and two repositories with the same folder name no longer collide in one database (#66).
 - `visibility.require_consent` now means "ask new members for consent during onboarding". It never widens visibility: each member's own consent is always required (#57).
 - `scoring.critical_threshold` policy setting (default 0.5) replaces the hard-coded critical cutoff, and modules listed in `scoring.critical_paths` now carry debt like other critical modules instead of ranking near the bottom (#60).
-- Version 0.1.0. `fogline-core`, `fogline-git`, `fogline-parse`, `fogline-store` and `fogline-cli` are publishable to crates.io, so `cargo install fogline-cli` works once 0.1.0 is out; a `vX.Y.Z` tag publishes them after the GitHub release, once the maintainer approves it in the `crates-io` environment (`docs/RELEASING.md`). CI now checks crate packaging and the minimum Rust version (1.94).
+- Version 0.1.0. `fogline-core`, `fogline-git`, `fogline-parse`, `fogline-store` and the CLI crate `fogline` are publishable to crates.io, so `cargo install fogline` works once 0.1.0 is out; a `vX.Y.Z` tag publishes them after the GitHub release, once the maintainer approves it in the `crates-io` environment (`docs/RELEASING.md`). CI now checks crate packaging and the minimum Rust version (1.94).
 - `fogline scan` and `fogline map` show each module's best score against the expert threshold (for example `0.39 / 0.60`), without names, and say plainly when there are no verified experts yet (#75).
+- The CLI crate is named `fogline` (folder `crates/fogline-cli`, binary `fogline`), so it installs with `cargo install fogline` (#80).
 - `fogline --help` lists only the commands that work today (`scan`, `map`, `policy`, `demo`); planned commands are hidden but still explain which roadmap task brings them. `fogline scan` ends with a hint to run `fogline map`, and `fogline policy explain` notes that `visibility.require_consent` has no effect until onboarding ships (P3-04).
 
 ### Fixed

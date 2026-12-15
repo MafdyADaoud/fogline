@@ -11,7 +11,7 @@ cargo build --workspace                                  # build
 cargo test --workspace                                   # tests
 cargo fmt --all                                          # format
 cargo clippy --workspace --all-targets -- -D warnings    # lint (must be clean)
-cargo run -p fogline-cli -- demo                         # run the CLI
+cargo run -p fogline -- demo                         # run the CLI
 just check                                               # all of the above, if `just` is installed
 ```
 
