@@ -16,6 +16,12 @@ pub enum SignalKind {
     IncidentFix,
     /// Human-written lines in a commit.
     AuthoredHuman,
+    /// Lines in a commit with no attribution data (no AI note or trailer).
+    ///
+    /// Most repositories have no attribution tooling, so this is how hand-written
+    /// history is credited there. It weighs less than [`Self::AuthoredHuman`]
+    /// because some of those lines may have been written by an AI.
+    AuthoredUnknown,
     /// Passed an explain-back self-check on a pull request.
     ExplainBack,
     /// Review comments judged substantive (an "LGTM" scores zero quality).
@@ -38,9 +44,10 @@ pub enum SignalKind {
 
 impl SignalKind {
     /// All signal kinds in canonical order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::IncidentFix,
         Self::AuthoredHuman,
+        Self::AuthoredUnknown,
         Self::ExplainBack,
         Self::ReviewSubstantive,
         Self::EditedAiCode,
@@ -58,6 +65,7 @@ impl SignalKind {
         match self {
             Self::IncidentFix => "incident_fix",
             Self::AuthoredHuman => "authored_human",
+            Self::AuthoredUnknown => "authored_unknown",
             Self::ExplainBack => "explain_back",
             Self::ReviewSubstantive => "review_substantive",
             Self::EditedAiCode => "edited_ai_code",
@@ -78,7 +86,7 @@ impl SignalKind {
             Self::ExplainBack => 0.9,
             Self::ReviewSubstantive => 0.7,
             Self::EditedAiCode | Self::AnsweredQuestion => 0.6,
-            Self::TeachBack => 0.5,
+            Self::AuthoredUnknown | Self::TeachBack => 0.5,
             Self::RecordedDecision => 0.4,
             Self::AuthoredAiAccepted => 0.15,
             Self::BriefRead => 0.1,

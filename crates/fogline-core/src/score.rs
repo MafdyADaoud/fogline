@@ -289,6 +289,17 @@ mod tests {
     }
 
     #[test]
+    fn unknown_authorship_counts_between_ai_accepted_and_human() {
+        let p = ScoringPolicy::default();
+        let ev = |kind| evidence(&[sig(kind, 0.0)], 1_000, &p);
+        let human = ev(SignalKind::AuthoredHuman);
+        let unknown = ev(SignalKind::AuthoredUnknown);
+        let ai = ev(SignalKind::AuthoredAiAccepted);
+        assert!((unknown - 0.5 * human).abs() < EPS);
+        assert!(ai < unknown && unknown < human);
+    }
+
+    #[test]
     fn coverage_counts_modules_with_enough_experts() {
         assert_eq!(understanding_coverage(&[0, 1, 2, 3], 2), Some(0.5));
         assert_eq!(understanding_coverage(&[], 2), None);
