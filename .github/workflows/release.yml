@@ -201,11 +201,13 @@ jobs:
           else
             archive="fogline-${VERSION}-${TARGET}.tar.gz"
           fi
-          # Same check the README asks users to run.
-          if command -v sha256sum > /dev/null; then
-            grep " ${archive}\$" SHA256SUMS.txt | sha256sum --check
+          # Same check the README asks users to run. macOS ships a BSD
+          # sha256sum without --check, so use shasum there as the README does.
+          grep " ${archive}\$" SHA256SUMS.txt > "$tmp/expected.sum"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            shasum -a 256 --check "$tmp/expected.sum"
           else
-            grep " ${archive}\$" SHA256SUMS.txt | shasum -a 256 --check
+            sha256sum --check "$tmp/expected.sum"
           fi
           mkdir -p "$tmp/bin"
           if [ "${archive##*.}" = "zip" ]; then
