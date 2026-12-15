@@ -1,5 +1,12 @@
 //! `fogline` — see who on your team understands which parts of your codebase.
 
+mod glob;
+mod map;
+mod policy_cmd;
+mod scan;
+
+use std::fs;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -20,16 +27,31 @@ enum Command {
     Scan {
         /// Repository to scan.
         #[arg(default_value = ".")]
-        path: String,
-        /// Months of history to read.
+        path: PathBuf,
+        /// Months of history to read (`0` reads full history).
         #[arg(long, default_value_t = 12)]
         months: u32,
+        /// Local `SQLite` database path (defaults to `<path>/.fogline/fogline.db`).
+        #[arg(long)]
+        db: Option<PathBuf>,
+        /// Skip writing scan results to the local `SQLite` store.
+        #[arg(long)]
+        no_store: bool,
     },
     /// Render the fog-of-war map as a self-contained HTML file.
     Map {
+        /// Repository to scan.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Render self-contained HTML output (default behavior).
+        #[arg(long)]
+        html: bool,
         /// Output file.
         #[arg(long, default_value = "fogline-map.html")]
-        out: String,
+        out: PathBuf,
+        /// Months of history to read (`0` reads full history).
+        #[arg(long, default_value_t = 12)]
+        months: u32,
     },
     /// Write a 2-minute brief for a module or path.
     Brief {
@@ -63,13 +85,20 @@ enum Command {
 
 #[derive(Subcommand)]
 enum PolicyAction {
-    /// Check `.fogline.yml` against the schema.
-    Validate,
+    /// Check `.fogline.yml` against the policy schema and resolver.
+    Validate {
+        /// Path to the policy file.
+        #[arg(long, default_value = ".fogline.yml")]
+        file: PathBuf,
+    },
     /// Print the resolved policy for a path and where each value came from.
     Explain {
         /// Path to explain.
         #[arg(default_value = ".")]
         path: String,
+        /// Path to the policy file.
+        #[arg(long, default_value = ".fogline.yml")]
+        file: PathBuf,
     },
     /// Show which past pull requests this policy would have gated.
     Simulate {
@@ -85,11 +114,54 @@ fn main() -> ExitCode {
             demo();
             ExitCode::SUCCESS
         }
-        Command::Scan { .. } => coming("fogline scan", "P1-07"),
-        Command::Map { .. } => coming("fogline map", "P1-07"),
+        Command::Scan { path, months, db, no_store } => {
+            match scan::run_scan_pipeline(&path, months, db.as_deref(), !no_store) {
+                Ok(summary) => {
+                    print!("{}", scan::render_terminal_report(&summary));
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    eprintln!("error: {err:#}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Command::Map { path, html: _, out, months } => {
+            match scan::run_scan_pipeline(&path, months, None, false) {
+                Ok(summary) => {
+                    let rendered = map::render_html_map(&summary);
+                    if let Err(err) = fs::write(&out, rendered) {
+                        eprintln!("error writing `{}`: {err}", out.display());
+                        return ExitCode::FAILURE;
+                    }
+                    println!("Wrote fog-of-war map to `{}`", out.display());
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    eprintln!("error: {err:#}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Command::Policy { action } => match action {
+            PolicyAction::Validate { file } => match policy_cmd::run_validate(&file) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("error: {err:#}");
+                    ExitCode::FAILURE
+                }
+            },
+            PolicyAction::Explain { path, file } => match policy_cmd::run_explain(&file, &path) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("error: {err:#}");
+                    ExitCode::FAILURE
+                }
+            },
+            PolicyAction::Simulate { .. } => coming("fogline policy simulate", "P2-05"),
+        },
         Command::Brief { .. } => coming("fogline brief", "P2-03"),
         Command::Check => coming("fogline check", "P2-04"),
-        Command::Policy { .. } => coming("fogline policy", "P1-07"),
         Command::Mcp { .. } => coming("fogline mcp", "P3-06"),
         Command::Hook { .. } => coming("fogline hook", "P4-01"),
     }

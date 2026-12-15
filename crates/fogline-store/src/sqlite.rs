@@ -4,7 +4,9 @@ use std::path::Path;
 
 use fogline_core::VisibilityLevel;
 use sqlx::Row;
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
+use sqlx::sqlite::{
+    SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous,
+};
 
 use crate::error::StoreError;
 use crate::models::{
@@ -51,8 +53,15 @@ impl SqliteStore {
     ///
     /// Returns [`StoreError`] if opening or migrating fails.
     pub async fn open_path(path: &Path) -> Result<Self, StoreError> {
-        let opts =
-            SqliteConnectOptions::new().filename(path).create_if_missing(true).foreign_keys(true);
+        // WAL + `synchronous = NORMAL` keeps the database consistent after a crash but skips a
+        // disk sync on every statement, so a 20,000-commit scan doesn't spend most of its time
+        // waiting on fsync (slow on Windows and laptop SSDs).
+        let opts = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true)
+            .foreign_keys(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .synchronous(SqliteSynchronous::Normal);
         let pool = SqlitePoolOptions::new().max_connections(5).connect_with(opts).await?;
         sqlx::migrate!("./migrations").run(&pool).await?;
         Ok(Self { pool })
