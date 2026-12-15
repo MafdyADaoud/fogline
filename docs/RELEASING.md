@@ -10,8 +10,12 @@ Pushing a `vX.Y.Z` tag runs [`.github/workflows/release.yml`](../.github/workflo
 ## One-time setup (maintainer)
 
 1. On crates.io, create an API token with the `publish-new` and `publish-update` scopes, limited to the crates `fogline-*`.
-2. In the repository settings, create an environment named `crates-io`, add yourself as a required reviewer, and save the token there as the secret `CARGO_REGISTRY_TOKEN`. An environment secret is only readable by jobs that use the environment, so the token never reaches pull request runs.
-3. After the first release, consider switching to crates.io Trusted Publishing, which needs no long-lived token. Its first release has to be published with a token.
+2. In the repository settings, create an environment named `crates-io`:
+   - **Required reviewers:** yourself.
+   - **Deployment branches and tags:** *Selected branches and tags*, with one tag rule `v*`. Only release-tag runs can then use the environment, so no branch or pull request run can ever read the token.
+   - **Environment secret:** `CARGO_REGISTRY_TOKEN` = the token from step 1.
+3. Add a tag ruleset for `v*` (Settings → Rules → Rulesets → New tag ruleset) that restricts creation, update and deletion to you. Tags trigger releases, and AI agents that push with your account must not create them.
+4. After the first release, consider switching to crates.io Trusted Publishing, which needs no long-lived token. Its first release has to be published with a token.
 
 ## Each release
 
