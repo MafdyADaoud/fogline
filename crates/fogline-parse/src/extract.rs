@@ -102,18 +102,23 @@ fn collect_node(
     symbols: &mut BTreeSet<String>,
     imports: &mut BTreeSet<String>,
 ) {
-    match language {
-        Language::Rust => visit_rust(node, bytes, symbols, imports),
-        Language::TypeScript | Language::JavaScript => visit_js_ts(node, bytes, symbols, imports),
-        Language::Python => visit_python(node, bytes, symbols, imports),
-        Language::Go => visit_go(node, bytes, symbols, imports),
-        Language::Java => visit_java(node, bytes, symbols, imports),
-        Language::CSharp => visit_csharp(node, bytes, symbols, imports),
-    }
-
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        collect_node(child, bytes, language, symbols, imports);
+    // Iterative pre-order walk: deeply nested ASTs (minified or generated code) would overflow
+    // the stack with recursion.
+    let mut stack = vec![node];
+    while let Some(current) = stack.pop() {
+        match language {
+            Language::Rust => visit_rust(current, bytes, symbols, imports),
+            Language::TypeScript | Language::JavaScript => {
+                visit_js_ts(current, bytes, symbols, imports);
+            }
+            Language::Python => visit_python(current, bytes, symbols, imports),
+            Language::Go => visit_go(current, bytes, symbols, imports),
+            Language::Java => visit_java(current, bytes, symbols, imports),
+            Language::CSharp => visit_csharp(current, bytes, symbols, imports),
+        }
+        let mut cursor = current.walk();
+        let children: Vec<Node<'_>> = current.children(&mut cursor).collect();
+        stack.extend(children.into_iter().rev());
     }
 }
 
@@ -355,5 +360,13 @@ mod tests {
         .expect("parse csharp");
         assert_eq!(cs.symbols, vec!["Notifier", "Send"]);
         assert_eq!(cs.imports, vec!["System"]);
+    }
+
+    #[test]
+    fn deeply_nested_source_does_not_overflow_the_stack() {
+        let depth = 50_000;
+        let src = format!("const x = {}1{};\n", "(".repeat(depth), ")".repeat(depth));
+        let parsed = parse_source("deep.js", Language::JavaScript, &src).expect("parse deep js");
+        assert!(parsed.symbols.len() <= 1);
     }
 }

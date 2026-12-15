@@ -135,3 +135,25 @@ fn single_expert_critical_fixture_modules_and_fan_in_match_expected_json() {
         }
     }
 }
+
+#[test]
+fn non_utf8_files_and_build_output_do_not_break_the_scan() {
+    let dir = std::env::temp_dir().join(format!("fogline-parse-robust-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("App/obj")).expect("create dirs");
+    std::fs::write(dir.join("App/App.csproj"), "<Project />").expect("write csproj");
+    // "Café" encoded as Latin-1: invalid UTF-8.
+    std::fs::write(dir.join("App/Legacy.cs"), b"// Caf\xe9\nclass Legacy {}\n").expect("write cs");
+    std::fs::write(dir.join("App/obj/Generated.cs"), "class Generated {}\n").expect("write obj");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&dir, dir.join("App/loop")).expect("create symlink loop");
+
+    let modules = fogline_parse::scan_modules(&dir).expect("scan must not fail");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let files: Vec<&str> =
+        modules.iter().flat_map(|m| m.files.iter().map(String::as_str)).collect();
+    assert!(files.contains(&"App/Legacy.cs"), "non-UTF-8 file is still scanned: {files:?}");
+    assert!(!files.iter().any(|f| f.contains("/obj/")), "build output is skipped: {files:?}");
+    assert!(!files.iter().any(|f| f.contains("loop")), "symlinks are not followed: {files:?}");
+}

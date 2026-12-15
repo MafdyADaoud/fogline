@@ -10,8 +10,19 @@ use crate::error::ParseError;
 use crate::extract::{ParsedFile, parse_source};
 use crate::lang::Language;
 
-const SKIP_DIRS: &[&str] =
-    &[".git", "target", "node_modules", "dist", "build", "__pycache__", ".venv", ".next"];
+const SKIP_DIRS: &[&str] = &[
+    ".git",
+    "target",
+    "node_modules",
+    "dist",
+    "build",
+    "__pycache__",
+    ".venv",
+    ".next",
+    "obj",
+    "vendor",
+    "coverage",
+];
 
 /// A detected logical module inside a repository.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,7 +142,15 @@ fn walk_dir(
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if path.is_dir() {
+        // Never follow symlinks: a link back to an ancestor would recurse forever, and linked
+        // files usually live outside the repository.
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
             if SKIP_DIRS.contains(&name) {
                 continue;
             }
@@ -145,8 +164,11 @@ fn walk_dir(
         all_files.insert(rel_str.clone());
 
         if let Some(language) = Language::from_path(&path) {
-            let source = fs::read_to_string(&path)
+            let bytes = fs::read(&path)
                 .map_err(|e| ParseError::Io { path: path.clone(), detail: e.to_string() })?;
+            // Older codebases often contain non-UTF-8 files (for example Latin-1 C#); decode
+            // lossily instead of failing the whole scan.
+            let source = String::from_utf8_lossy(&bytes);
             parsed.push(parse_source(&rel_str, language, &source)?);
         }
     }
