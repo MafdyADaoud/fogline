@@ -100,7 +100,11 @@ pub struct LlmLayer {
     pub monthly_budget_usd: Option<f64>,
 }
 
-/// Individual score visibility level, ordered from strictest to widest.
+/// Individual score visibility level: a strict ladder where each level includes everyone
+/// the one before it does (`private < lead < team < public`).
+///
+/// The policy level is a cap, never a grant: a member's scores go beyond `private` only when
+/// that member has consented to at least the policy's level.
 #[derive(
     Debug,
     Clone,
@@ -120,11 +124,12 @@ pub enum VisibilityLevel {
     /// Visible only to the individual developer (non-negotiable default).
     #[default]
     Private,
-    /// Visible to the member's team (with consent).
-    Team,
-    /// Visible to team leads and admins (with consent).
+    /// Also visible to the member's own team lead(s) and org admins (with consent).
     Lead,
-    /// Public across the organization (with consent).
+    /// Also visible to everyone on the member's team, including its leads and org admins
+    /// (with consent).
+    Team,
+    /// Visible to everyone in the organization (with consent).
     Public,
 }
 
@@ -181,7 +186,8 @@ pub enum Answerer {
 /// Resolved self-check configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SelfCheckPolicy {
-    /// Number of questions asked per self-check.
+    /// Number of questions asked per self-check, at least 1.
+    #[schemars(range(min = 1))]
     pub questions: u32,
     /// Enabled question formats.
     pub types: Vec<QuestionType>,
@@ -198,6 +204,7 @@ pub struct SelfCheckPolicy {
 pub struct SelfCheckLayer {
     /// Override question count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
     pub questions: Option<u32>,
     /// Replace question formats.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -283,14 +290,17 @@ pub struct GateRule {
     pub bypass: Option<BypassPolicy>,
 }
 
-/// Weights for computing module criticality (Formula 4 in `docs/PLAN.md`).
+/// Weights for computing module criticality (Formula 4 in `docs/PLAN.md`), each 0 or more.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CriticalityWeights {
     /// Weight `a` applied to normalised churn.
+    #[schemars(schema_with = "super::ranges::non_negative")]
     pub churn: f64,
     /// Weight `b` applied to normalised incidents.
+    #[schemars(schema_with = "super::ranges::non_negative")]
     pub incidents: f64,
     /// Weight `c` applied to normalised fan-in.
+    #[schemars(schema_with = "super::ranges::non_negative")]
     pub fanin: f64,
 }
 
@@ -299,34 +309,43 @@ pub struct CriticalityWeights {
 pub struct CriticalityWeightsLayer {
     /// Override churn weight `a`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "super::ranges::non_negative_opt")]
     pub churn: Option<f64>,
     /// Override incident weight `b`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "super::ranges::non_negative_opt")]
     pub incidents: Option<f64>,
     /// Override fan-in weight `c`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "super::ranges::non_negative_opt")]
     pub fanin: Option<f64>,
 }
 
 /// Resolved scoring configuration including signal weights, criticality weights and critical path globs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ScoringConfig {
-    /// Days for a signal's weight to halve (forgetting half-life `H`).
+    /// Days for a signal's weight to halve (forgetting half-life `H`). Must be greater than 0.
+    #[schemars(schema_with = "super::ranges::positive")]
     pub half_life_days: f64,
-    /// Saturation constant `tau`.
+    /// Saturation constant `tau`. Must be greater than 0.
+    #[schemars(schema_with = "super::ranges::positive")]
     pub tau: f64,
-    /// Score at or above which a person counts as an expert (`theta`).
+    /// Score at or above which a person counts as an expert (`theta`), in `(0, 1]`.
+    #[schemars(schema_with = "super::ranges::unit")]
     pub expert_threshold: f64,
-    /// Minimum experts a critical module needs (`E`).
+    /// Minimum experts a critical module needs (`E`), at least 1.
+    #[schemars(range(min = 1))]
     pub min_experts: u32,
     /// Criticality at or above which a module counts as critical. Modules matching
     /// `critical_paths` are floored at this value. Defaults to `0.5` when a serialized config
     /// predates the field.
     #[serde(default = "default_critical_threshold")]
+    #[schemars(schema_with = "super::ranges::unit")]
     pub critical_threshold: f64,
     /// Glob patterns for modules forced critical regardless of heuristics.
     pub critical_paths: Vec<String>,
-    /// Per-signal-kind weights `w`.
+    /// Per-signal-kind weights `w`, each 0 or more.
+    #[schemars(schema_with = "super::ranges::weights")]
     pub weights: BTreeMap<SignalKind, f64>,
     /// Weights `a`, `b`, `c` for module criticality.
     pub criticality_weights: CriticalityWeights,
@@ -362,18 +381,23 @@ impl ScoringConfig {
 pub struct ScoringLayer {
     /// Override forgetting half-life in days.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "super::ranges::positive_opt")]
     pub half_life_days: Option<f64>,
     /// Override saturation constant `tau`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "super::ranges::positive_opt")]
     pub tau: Option<f64>,
     /// Override expert score threshold `theta`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "super::ranges::unit_opt")]
     pub expert_threshold: Option<f64>,
     /// Override minimum experts per critical module `E`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
     pub min_experts: Option<u32>,
-    /// Override the criticality threshold for critical modules.
+    /// Override the criticality threshold for critical modules, in `(0, 1]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "super::ranges::unit_opt")]
     pub critical_threshold: Option<f64>,
     /// Replace critical path globs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -383,6 +407,7 @@ pub struct ScoringLayer {
     pub critical_paths_add: Option<Vec<String>>,
     /// Per-signal-kind weight overrides to merge key by key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "super::ranges::weights_opt")]
     pub weights: Option<BTreeMap<SignalKind, f64>>,
     /// Criticality weight overrides to merge key by key.
     #[serde(default, skip_serializing_if = "Option::is_none")]

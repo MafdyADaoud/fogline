@@ -200,7 +200,8 @@
             "number",
             "null"
           ],
-          "format": "double"
+          "format": "double",
+          "minimum": 0.0
         },
         "fanin": {
           "description": "Override fan-in weight `c`.",
@@ -208,7 +209,8 @@
             "number",
             "null"
           ],
-          "format": "double"
+          "format": "double",
+          "minimum": 0.0
         },
         "incidents": {
           "description": "Override incident weight `b`.",
@@ -216,7 +218,8 @@
             "number",
             "null"
           ],
-          "format": "double"
+          "format": "double",
+          "minimum": 0.0
         }
       }
     },
@@ -768,12 +771,14 @@
           }
         },
         "critical_threshold": {
-          "description": "Override the criticality threshold for critical modules.",
+          "description": "Override the criticality threshold for critical modules, in `(0, 1]`.",
           "type": [
             "number",
             "null"
           ],
-          "format": "double"
+          "format": "double",
+          "maximum": 1.0,
+          "exclusiveMinimum": 0.0
         },
         "criticality_weights": {
           "description": "Criticality weight overrides to merge key by key.",
@@ -792,7 +797,9 @@
             "number",
             "null"
           ],
-          "format": "double"
+          "format": "double",
+          "maximum": 1.0,
+          "exclusiveMinimum": 0.0
         },
         "half_life_days": {
           "description": "Override forgetting half-life in days.",
@@ -800,7 +807,8 @@
             "number",
             "null"
           ],
-          "format": "double"
+          "format": "double",
+          "exclusiveMinimum": 0.0
         },
         "min_experts": {
           "description": "Override minimum experts per critical module `E`.",
@@ -809,7 +817,7 @@
             "null"
           ],
           "format": "uint32",
-          "minimum": 0.0
+          "minimum": 1.0
         },
         "tau": {
           "description": "Override saturation constant `tau`.",
@@ -817,7 +825,8 @@
             "number",
             "null"
           ],
-          "format": "double"
+          "format": "double",
+          "exclusiveMinimum": 0.0
         },
         "weights": {
           "description": "Per-signal-kind weight overrides to merge key by key.",
@@ -827,7 +836,8 @@
           ],
           "additionalProperties": {
             "type": "number",
-            "format": "double"
+            "format": "double",
+            "minimum": 0.0
           }
         }
       }
@@ -861,7 +871,7 @@
             "null"
           ],
           "format": "uint32",
-          "minimum": 0.0
+          "minimum": 1.0
         },
         "time_box_seconds": {
           "description": "Override optional time box in seconds.",
@@ -941,7 +951,7 @@
       }
     },
     "VisibilityLevel": {
-      "description": "Individual score visibility level, ordered from strictest to widest.",
+      "description": "Individual score visibility level: a strict ladder where each level includes everyone the one before it does (`private < lead < team < public`).\n\nThe policy level is a cap, never a grant: a member's scores go beyond `private` only when that member has consented to at least the policy's level.",
       "oneOf": [
         {
           "description": "Visible only to the individual developer (non-negotiable default).",
@@ -951,21 +961,21 @@
           ]
         },
         {
-          "description": "Visible to the member's team (with consent).",
-          "type": "string",
-          "enum": [
-            "team"
-          ]
-        },
-        {
-          "description": "Visible to team leads and admins (with consent).",
+          "description": "Also visible to the member's own team lead(s) and org admins (with consent).",
           "type": "string",
           "enum": [
             "lead"
           ]
         },
         {
-          "description": "Public across the organization (with consent).",
+          "description": "Also visible to everyone on the member's team, including its leads and org admins (with consent).",
+          "type": "string",
+          "enum": [
+            "team"
+          ]
+        },
+        {
+          "description": "Visible to everyone in the organization (with consent).",
           "type": "string",
           "enum": [
             "public"

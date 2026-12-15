@@ -181,7 +181,7 @@ pub struct ViewerContext {
     pub member_id: String,
     /// Role of the authenticated viewer.
     pub role: MemberRole,
-    /// Member IDs in the viewer's team (used when policy visibility is `team`).
+    /// Member IDs in the viewer's own team (used for the `lead` and `team` levels).
     pub team_member_ids: BTreeSet<String>,
 }
 
@@ -216,9 +216,17 @@ pub struct VisibleScore {
 
 /// Decide whether `viewer` may see another member's individual score.
 ///
-/// Consent is personal and always required: a policy can allow wider visibility but can never
-/// show a member's score more widely than that member has opted into. Leads see only members of
-/// their own team; admins see across teams, still only with consent.
+/// Visibility is a strict ladder, `private < lead < team < public`, where each level includes
+/// everyone the one before it does:
+///
+/// - `private`: only the member.
+/// - `lead`: the member's own team lead(s) and org admins.
+/// - `team`: everyone on the member's team, plus org admins.
+/// - `public`: everyone in the organization.
+///
+/// Consent is personal and always required: the member must have consented to at least the
+/// policy's level, otherwise only they see their score. A policy can never show a member's
+/// score more widely than that member has opted into.
 pub(crate) fn can_view_member_score(
     viewer: &ViewerContext,
     target_member_id: &str,
@@ -228,18 +236,19 @@ pub(crate) fn can_view_member_score(
     if viewer.member_id == target_member_id {
         return true;
     }
-    let in_team = viewer.team_member_ids.contains(target_member_id);
     let consented = target_consent.max_visibility >= visibility;
-
-    let allowed_by_policy = match visibility {
+    if !consented {
+        return false;
+    }
+    let same_team = viewer.team_member_ids.contains(target_member_id);
+    match visibility {
         VisibilityLevel::Private => false,
-        VisibilityLevel::Team => in_team,
         VisibilityLevel::Lead => match viewer.role {
             MemberRole::Admin => true,
-            MemberRole::Lead => in_team,
+            MemberRole::Lead => same_team,
             MemberRole::Member => false,
         },
+        VisibilityLevel::Team => viewer.role == MemberRole::Admin || same_team,
         VisibilityLevel::Public => true,
-    };
-    allowed_by_policy && consented
+    }
 }
