@@ -14,7 +14,7 @@ use fogline_git::{AttributionSource, CommitStats, WalkOptions, walk_history};
 use fogline_parse::{ModuleInfo, scan_modules};
 use fogline_store::{
     CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord, MemberRole, ModuleRecord,
-    RepoRecord, SignalRecord, SqliteStore,
+    RepoRecord, ScanWriter, SignalRecord, SqliteStore,
 };
 
 use crate::glob::glob_match;
@@ -517,9 +517,12 @@ async fn persist_scan_async(
     now_secs: i64,
 ) -> Result<()> {
     let store = SqliteStore::open_path(db_path).await?;
-    let repo_id = store
+    // One transaction for the whole scan: if anything fails (or the process is killed)
+    // before `commit`, the database keeps the previous complete scan.
+    let mut writer = store.begin_scan().await?;
+    let repo_id = writer
         .upsert_repo(&RepoRecord {
-            id: format!("repo:{repo_name}"),
+            id: repo_id_for(repo_name, &canonical_root),
             root_path: canonical_root,
             name: repo_name.to_string(),
             default_branch: "main".to_string(),
@@ -532,7 +535,7 @@ async fn persist_scan_async(
         if member_ids.contains_key(&commit.author_email) {
             continue;
         }
-        let id = store
+        let id = writer
             .upsert_member(&MemberRecord {
                 id: format!("member:{}", commit.author_email),
                 display_name: commit.author_name.clone(),
@@ -549,7 +552,7 @@ async fn persist_scan_async(
 
     let mut module_ids = Vec::with_capacity(modules.len());
     for (m, mr) in modules.iter().zip(report.modules.iter()) {
-        let mod_id = store
+        let mod_id = writer
             .upsert_module(&ModuleRecord {
                 id: format!("mod:{repo_id}:{}", m.root_path),
                 repo_id: repo_id.clone(),
@@ -566,7 +569,7 @@ async fn persist_scan_async(
     }
 
     persist_commits_and_signals(
-        &store,
+        &mut writer,
         &repo_id,
         &member_ids,
         &module_ids,
@@ -575,12 +578,27 @@ async fn persist_scan_async(
         signals,
         now_secs,
     )
-    .await
+    .await?;
+    writer.commit().await?;
+    Ok(())
+}
+
+/// Stable repository ID: the folder name for readability plus a hash of the canonical
+/// root path, so two different repos that share a folder name (`api`) never collide.
+fn repo_id_for(repo_name: &str, canonical_root: &str) -> String {
+    format!("repo:{repo_name}:{:016x}", fnv1a64(canonical_root.as_bytes()))
+}
+
+/// 64-bit FNV-1a. Stable across Rust versions and platforms, unlike `DefaultHasher`.
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    bytes.iter().fold(OFFSET, |hash, &b| (hash ^ u64::from(b)).wrapping_mul(PRIME))
 }
 
 #[allow(clippy::too_many_arguments)]
 async fn persist_commits_and_signals(
-    store: &SqliteStore,
+    store: &mut ScanWriter,
     repo_id: &str,
     member_ids: &BTreeMap<String, String>,
     module_ids: &[String],
@@ -717,4 +735,18 @@ pub fn render_terminal_report(summary: &ScanSummary) -> String {
     let _ =
         writeln!(out, "\n* = critical module (criticality >= 0.50 or listed in critical_paths)");
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fnv1a64, repo_id_for};
+
+    #[test]
+    fn repo_ids_are_stable_and_differ_by_root_path() {
+        // Published FNV-1a 64 test vectors: IDs in existing databases must never change.
+        assert_eq!(fnv1a64(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv1a64(b"a"), 0xaf63_dc4c_8601_ec8c);
+        assert_ne!(repo_id_for("api", "/work/team-a/api"), repo_id_for("api", "/work/team-b/api"));
+        assert!(repo_id_for("api", "/work/team-a/api").starts_with("repo:api:"));
+    }
 }

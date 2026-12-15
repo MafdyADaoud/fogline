@@ -260,6 +260,49 @@ fn help_lists_only_commands_that_work() {
 }
 
 #[test]
+fn two_repos_with_the_same_folder_name_do_not_collide() {
+    let db_dir = TempDir::new("same-name-db");
+    let db_path = db_dir.path.join("fogline.db");
+    let parents = [TempDir::new("team-a"), TempDir::new("team-b")];
+    for (i, parent) in parents.iter().enumerate() {
+        let repo = parent.path.join("api");
+        fs::create_dir_all(repo.join("src")).expect("mkdir");
+        run_git(&repo, &["init", "-q", "-b", "main"]);
+        fs::write(repo.join("src/lib.rs"), format!("pub fn team() -> u32 {{ {i} }}\n"))
+            .expect("write file");
+        run_git(&repo, &["add", "-A"]);
+        run_git(
+            &repo,
+            &[
+                "-c",
+                "user.name=Dev",
+                "-c",
+                "user.email=dev@example.com",
+                "commit",
+                "-q",
+                "-m",
+                "init",
+            ],
+        );
+        let out = Command::new(fogline_bin())
+            .arg("scan")
+            .arg(&repo)
+            .args(["--months", "0", "--db"])
+            .arg(&db_path)
+            .output()
+            .expect("run fogline scan");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+    rt.block_on(async {
+        let store = SqliteStore::open_path(&db_path).await.expect("open db");
+        assert_eq!(store.count_rows("repos").await.expect("repos"), 2);
+        assert_eq!(store.count_rows("commits").await.expect("commits"), 2);
+    });
+}
+
+#[test]
 fn scan_and_map_html_report_critical_modules_and_coverage() {
     let repo = materialize_fixture("single-expert-critical");
     let out_dir = TempDir::new("map-out");
