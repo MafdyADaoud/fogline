@@ -4,7 +4,7 @@ members = ["crates/*"]
 default-members = ["crates/fogline-cli", "crates/fogline-core"]
 
 [workspace.package]
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.94"
 license = "Apache-2.0"
@@ -15,10 +15,10 @@ keywords = ["ai", "code-review", "mcp", "developer-tools", "knowledge"]
 categories = ["development-tools", "command-line-utilities"]
 
 [workspace.dependencies]
-fogline-core = { path = "crates/fogline-core", version = "0.0.1" }
-fogline-git = { path = "crates/fogline-git", version = "0.0.1" }
-fogline-parse = { path = "crates/fogline-parse", version = "0.0.1" }
-fogline-store = { path = "crates/fogline-store", version = "0.0.1" }
+fogline-core = { path = "crates/fogline-core", version = "0.1.0" }
+fogline-git = { path = "crates/fogline-git", version = "0.1.0" }
+fogline-parse = { path = "crates/fogline-parse", version = "0.1.0" }
+fogline-store = { path = "crates/fogline-store", version = "0.1.0" }
 clap = { version = "4", features = ["derive"] }
 schemars = "0.8"
 serde = { version = "1", features = ["derive"] }
