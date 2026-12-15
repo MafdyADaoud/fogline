@@ -1,0 +1,48 @@
+{
+  "fixture": "single-expert-critical",
+  "description": "Repository with two critical modules: src/payments has a single expert (Alice) and high churn; src/auth has two experts (Alice and Bob).",
+  "policy": {
+    "preset": "balanced",
+    "min_experts": 2,
+    "expert_threshold": 0.6,
+    "critical_paths_add": ["src/payments/**", "src/auth/**"]
+  },
+  "modules": [
+    {
+      "root_path": "src/payments",
+      "language": "rust",
+      "critical": true,
+      "imported_by": ["src/app"],
+      "commit_count": 3,
+      "experts": ["alice@example.com"],
+      "expert_count": 1,
+      "covered": false
+    },
+    {
+      "root_path": "src/auth",
+      "language": "rust",
+      "critical": true,
+      "imported_by": ["src/app"],
+      "commit_count": 2,
+      "experts": ["alice@example.com", "bob@example.com"],
+      "expert_count": 2,
+      "covered": true
+    },
+    {
+      "root_path": "src/app",
+      "language": "rust",
+      "critical": false,
+      "imports": ["src/payments", "src/auth"],
+      "commit_count": 1
+    },
+    {
+      "root_path": "src/util",
+      "language": "rust",
+      "critical": false,
+      "commit_count": 1
+    }
+  ],
+  "critical_modules_count": 2,
+  "covered_critical_modules_count": 1,
+  "understanding_coverage": 0.5
+}

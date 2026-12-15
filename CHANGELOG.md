@@ -10,3 +10,4 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 - `fogline-core`: signal kinds with default weights, the Balanced scoring policy, time and change decay, saturating score, Understanding Coverage and comprehension debt, with property tests.
 - `fogline` CLI skeleton with `demo` (working) and planned `scan`, `map`, `brief`, `check`, `policy`, `mcp` and `hook` commands.
 - Project plan (`docs/PLAN.md`), agent rules (`AGENTS.md`), CI, issue forms and dev container.
+- `fixtures/`: four deterministic `git fast-import` sample repositories with `expected.json` known answers (`git-ai-notes`, `ai-trailers`, `single-expert-critical`, `multi-language`).

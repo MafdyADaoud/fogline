@@ -8,3 +8,4 @@ One dated line per technical choice that [`PLAN.md`](PLAN.md) does not specify. 
 | 2026-12-15 | Licence: Apache-2.0 | Patent grant, enterprise-friendly; see ADR 0001 |
 | 2026-12-15 | Workspace lints: `unsafe_code = forbid`, clippy `pedantic` as warnings, CI fails on any warning | Keep the codebase strict from day one |
 | 2026-12-15 | `fogline-core` has no dependencies yet | Keeps the WASM build trivial; serde arrives with the policy file parser (P1-02) |
+| 2026-12-15 | Fixture repos stored as `git fast-import` streams (`history.fi`) plus `expected.json` | Avoids nested `.git` directories in the repo while staying deterministic, diffable, and preserving `refs/notes/ai` git notes |
