@@ -71,7 +71,7 @@ On Windows, download `fogline-v0.1.0-x86_64-pc-windows-msvc.zip` from the same p
 Or build it with Cargo (Rust 1.94 or newer; compiling takes a few minutes):
 
 ```bash
-cargo install fogline-cli
+cargo install fogline
 ```
 
 **2. Scan and map.**
