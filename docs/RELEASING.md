@@ -8,6 +8,7 @@ Pushing a `vX.Y.Z` tag runs [`.github/workflows/release.yml`](../.github/workflo
 4. **Install test:** on Ubuntu 22.04, Arm64 Linux, macOS and Windows, using only the release files: check the checksum, unpack, `scan` and `map` this repository's full history. Fails if install to report takes 2 minutes or more (the P1-09 target).
 5. **Publish GitHub Release** (tags only). Tags starting `v0.` or containing `-` are marked as pre-releases.
 6. **Publish to crates.io** (tags only): waits for approval in the `crates-io` environment, checks that the tag matches the crate version, then publishes `fogline-core`, `fogline-git`, `fogline-parse`, `fogline-store` and `fogline` (the CLI) in dependency order.
+7. **Check `cargo install fogline`** (tags only, after publishing): installs the new version from crates.io on a clean Ubuntu runner, retrying while the index catches up, then runs `scan` and `map`.
 
 ## One-time setup (maintainer)
 

@@ -276,3 +276,37 @@ jobs:
         run: cargo publish --workspace --locked
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+  verify-cargo-install:
+    # After publishing: the README's `cargo install fogline` works from
+    # crates.io and the installed CLI scans and maps a real repository.
+    # Builds from source, so it isn't held to the 2-minute target.
+    name: Check cargo install fogline
+    needs: publish-crates
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out a repository to scan (this one, full history)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - name: Install from crates.io, then scan and map
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          # The crates.io index can take a minute to show a new version.
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if cargo install fogline --version "=$version" --locked; then break; fi
+            if [ "$attempt" = 10 ]; then
+              echo "::error::cargo install fogline $version failed after 10 tries"
+              exit 1
+            fi
+            sleep 30
+          done
+          fogline --version | grep -F "$version"
+          fogline scan --months 0 | tee "$RUNNER_TEMP/scan.txt"
+          fogline map --months 0 --out "$RUNNER_TEMP/fogline-map.html"
+          grep -q "Understanding coverage" "$RUNNER_TEMP/scan.txt"
+          grep -q "<!doctype html>" "$RUNNER_TEMP/fogline-map.html"
