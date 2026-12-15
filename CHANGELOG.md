@@ -25,4 +25,9 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 - `visibility.require_consent` now means "ask new members for consent during onboarding". It never widens visibility: each member's own consent is always required (#57).
 - `scoring.critical_threshold` policy setting (default 0.5) replaces the hard-coded critical cutoff, and modules listed in `scoring.critical_paths` now carry debt like other critical modules instead of ranking near the bottom (#60).
 - Version 0.1.0. `fogline-core`, `fogline-git`, `fogline-parse`, `fogline-store` and `fogline-cli` are publishable to crates.io, so `cargo install fogline-cli` works once 0.1.0 is out; a `vX.Y.Z` tag publishes them after the GitHub release, once the maintainer approves it in the `crates-io` environment (`docs/RELEASING.md`). CI now checks crate packaging and the minimum Rust version (1.94).
+- `fogline scan` and `fogline map` show each module's best score against the expert threshold (for example `0.39 / 0.60`), without names, and say plainly when there are no verified experts yet (#75).
 - `fogline --help` lists only the commands that work today (`scan`, `map`, `policy`, `demo`); planned commands are hidden but still explain which roadmap task brings them. `fogline scan` ends with a hint to run `fogline map`, and `fogline policy explain` notes that `visibility.require_consent` has no effect until onboarding ships (P3-04).
+
+### Fixed
+
+- Change decay no longer counts a member's own later commits against their earlier evidence, so steady contributors aren't scored below one-commit authors (#75).

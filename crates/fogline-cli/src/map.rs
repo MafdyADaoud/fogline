@@ -2,7 +2,9 @@
 
 use std::fmt::Write;
 
-use crate::scan::{ScanSummary, ScannedModule};
+use crate::scan::{
+    NO_EXPERTS_MESSAGE, ScanSummary, ScannedModule, best_vs_threshold, no_verified_experts,
+};
 
 const MAP_CSS: &str = "\
   :root { --bg:#0d1117; --card:#161b22; --fg:#e6edf3; --muted:#8b949e; --clear:#238636; --haze:#d29922; --fog:#f85149; --border:#30363d; }
@@ -29,7 +31,8 @@ const MAP_CSS: &str = "\
   .meta { color:var(--muted); font-size:12px; margin:6px 0 12px; }
   dl { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; margin:0; }
   dt { color:var(--muted); font-size:11px; }
-  dd { margin:0; font-weight:600; }";
+  dd { margin:0; font-weight:600; }
+  .notice { background:var(--card); border:1px solid var(--haze); border-radius:8px; padding:12px 14px; margin-bottom:20px; }";
 
 fn escape_html(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
@@ -65,6 +68,12 @@ pub fn render_html_map(summary: &ScanSummary) -> String {
         .understanding_coverage
         .map_or_else(|| "n/a".to_string(), |uc| format!("{:.1}%", uc * 100.0));
 
+    let notice = if no_verified_experts(summary) {
+        format!("<p class=\"notice\">{}</p>", escape_html(NO_EXPERTS_MESSAGE))
+    } else {
+        String::new()
+    };
+
     let mut cards = String::new();
     for m in &summary.modules {
         let fog = fog_class(m, summary.min_experts);
@@ -80,6 +89,7 @@ pub fn render_html_map(summary: &ScanSummary) -> String {
              <p class=\"meta\">{} · {} lines · {} commits · fan-in {}</p>\
              <dl>\
                <div><dt>Experts</dt><dd>{}/{}</dd></div>\
+               <div><dt>Best score</dt><dd>{}</dd></div>\
                <div><dt>AI share</dt><dd>{:.1}%</dd></div>\
                <div><dt>Criticality</dt><dd>{:.2}</dd></div>\
                <div><dt>Debt</dt><dd>{:.2}</dd></div>\
@@ -94,6 +104,7 @@ pub fn render_html_map(summary: &ScanSummary) -> String {
             m.fan_in,
             m.experts,
             summary.min_experts,
+            best_vs_threshold(m.best_score, summary.expert_threshold),
             m.ai_share * 100.0,
             m.criticality,
             m.comprehension_debt,
@@ -120,6 +131,8 @@ pub fn render_html_map(summary: &ScanSummary) -> String {
     <div class=\"kpi\"><div class=\"label\">Critical Modules</div><div class=\"val\">{critical_count}</div></div>
     <div class=\"kpi\"><div class=\"label\">Total Debt</div><div class=\"val\">{total_debt:.2}</div></div>
   </section>
+  {notice}
+  <p class=\"sub\">Best score is the highest understanding score anyone has on a module, shown against θ.</p>
   <div class=\"filters\">
     <button class=\"active\" onclick=\"filterCards('all', this)\">All</button>
     <button onclick=\"filterCards('critical', this)\">Critical only</button>

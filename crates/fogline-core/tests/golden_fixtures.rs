@@ -120,10 +120,12 @@ fn golden_single_expert_critical(config: &fogline_core::ScoringConfig) -> RepoSc
                 listed_critical: true,
                 member_signals: vec![MemberSignals {
                     member_id: "alice@example.com".to_string(),
+                    // Alice is the only author of src/payments, so her own later commits
+                    // don't fade her earlier evidence (#75): nothing changed after each signal.
                     signals: vec![
                         sig(SignalKind::AuthoredHuman, 1.0, 1.0, 0),
-                        sig(SignalKind::AuthoredHuman, 1.0, 2.0, 2),
-                        sig(SignalKind::AuthoredHuman, 1.0, 3.0, 4),
+                        sig(SignalKind::AuthoredHuman, 1.0, 2.0, 0),
+                        sig(SignalKind::AuthoredHuman, 1.0, 3.0, 0),
                     ],
                 }],
             },

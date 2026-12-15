@@ -41,6 +41,9 @@ pub struct ScannedModule {
     pub is_critical: bool,
     /// Count of experts (`score >= expert_threshold`).
     pub experts: u32,
+    /// Highest member score on this module (`0.0` with no signals). Shown without a name, so
+    /// reports stay aggregate-only.
+    pub best_score: f64,
     /// Comprehension debt score.
     pub comprehension_debt: f64,
     /// Number of commits touching this module.
@@ -81,6 +84,8 @@ struct ModuleAccum {
     human_lines: u64,
     unknown_lines: u64,
     total_churn: u64,
+    /// Lines added plus deleted per author email, for change decay.
+    author_churn: BTreeMap<String, u64>,
     commits: BTreeSet<String>,
 }
 
@@ -134,6 +139,7 @@ pub fn run_scan_pipeline(
             criticality: mr.criticality,
             is_critical: mr.is_critical,
             experts: mr.experts,
+            best_score: mr.member_scores.values().copied().fold(0.0, f64::max),
             comprehension_debt: mr.comprehension_debt,
             commit_count,
         });
@@ -255,6 +261,7 @@ fn build_module_inputs(
             human_lines: 0,
             unknown_lines: 0,
             total_churn: 0,
+            author_churn: BTreeMap::new(),
             commits: BTreeSet::new(),
         })
         .collect();
@@ -281,7 +288,9 @@ fn accumulate_module_churn(
             acc.ai_lines += file.ai_lines;
             acc.human_lines += file.human_lines;
             acc.unknown_lines += file.unknown_lines;
-            acc.total_churn += file.lines_added + file.lines_deleted;
+            let churn = file.lines_added + file.lines_deleted;
+            acc.total_churn += churn;
+            *acc.author_churn.entry(commit.author_email.clone()).or_default() += churn;
             acc.commits.insert(commit.sha.clone());
         }
     }
@@ -296,6 +305,7 @@ fn collect_commit_signals(
     now_secs: i64,
 ) -> (Vec<BTreeMap<String, Vec<Signal>>>, Vec<PendingSignal>) {
     let mut running_churn = vec![0_u64; modules.len()];
+    let mut running_author_churn: Vec<BTreeMap<String, u64>> = vec![BTreeMap::new(); modules.len()];
     let mut per_module_member_signals: Vec<BTreeMap<String, Vec<Signal>>> =
         vec![BTreeMap::new(); modules.len()];
     let mut pending_signals = Vec::new();
@@ -319,7 +329,15 @@ fn collect_commit_signals(
 
         for (idx, LineDelta { ai, human, unknown, churn }) in commit_module_delta {
             running_churn[idx] += churn;
-            let lines_changed_since = accum[idx].total_churn.saturating_sub(running_churn[idx]);
+            let own_running =
+                running_author_churn[idx].entry(commit.author_email.clone()).or_default();
+            *own_running += churn;
+            let lines_changed_since = others_churn_since(
+                accum[idx].total_churn,
+                running_churn[idx],
+                accum[idx].author_churn.get(&commit.author_email).copied().unwrap_or(0),
+                *own_running,
+            );
             let mod_size = modules[idx].line_count.max(1);
 
             if human > 0 {
@@ -372,6 +390,18 @@ fn collect_commit_signals(
     }
 
     (per_module_member_signals, pending_signals)
+}
+
+/// Lines changed in a module after a signal by authors other than the signal's author
+/// (the change-decay input `L`).
+///
+/// `total` and `running` are the module's churn over the whole window and up to and including
+/// the signal's commit; `own_total` and `own_running` are the same for the signal's author.
+/// An author's own later commits earn their own signals, so they don't fade earlier evidence.
+const fn others_churn_since(total: u64, running: u64, own_total: u64, own_running: u64) -> u64 {
+    let later = total.saturating_sub(running);
+    let own_later = own_total.saturating_sub(own_running);
+    later.saturating_sub(own_later)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -717,20 +747,21 @@ pub fn render_terminal_report(summary: &ScanSummary) -> String {
 
     let _ = writeln!(
         out,
-        "\n{:<32} {:<10} {:>6} {:>8} {:>9} {:>7}",
-        "Module", "Lang", "Crit", "Experts", "AI share", "Debt"
+        "\n{:<32} {:<10} {:>6} {:>8} {:>12} {:>9} {:>7}",
+        "Module", "Lang", "Crit", "Experts", "Best score", "AI share", "Debt"
     );
     for m in &summary.modules {
         let crit_flag = if m.is_critical { "*" } else { " " };
         let experts_str = format!("{}/{}", m.experts, summary.min_experts);
         let _ = writeln!(
             out,
-            "{:<32} {:<10} {:>5}{} {:>8} {:>8.1}% {:>7.2}",
+            "{:<32} {:<10} {:>5}{} {:>8} {:>12} {:>8.1}% {:>7.2}",
             m.root_path,
             m.language,
             format!("{:.2}", m.criticality),
             crit_flag,
             experts_str,
+            best_vs_threshold(m.best_score, summary.expert_threshold),
             m.ai_share * 100.0,
             m.comprehension_debt
         );
@@ -740,12 +771,124 @@ pub fn render_terminal_report(summary: &ScanSummary) -> String {
         "\n* = critical module (criticality >= {:.2} or listed in critical_paths)",
         summary.critical_threshold
     );
+    let _ = writeln!(
+        out,
+        "Best score = the highest understanding score anyone has on the module, against the \
+         expert threshold."
+    );
+    if no_verified_experts(summary) {
+        let _ = writeln!(out, "\n{NO_EXPERTS_MESSAGE}");
+    }
     out
+}
+
+/// Shown when no module has an expert, so a first scan explains the fog instead of only
+/// showing it.
+pub const NO_EXPERTS_MESSAGE: &str = "No verified experts yet. History can't prove understanding \
+                                      on its own; explain-backs arrive in Phase 2.";
+
+/// Whether the scan found modules but no expert on any of them.
+#[must_use]
+pub fn no_verified_experts(summary: &ScanSummary) -> bool {
+    !summary.modules.is_empty() && summary.modules.iter().all(|m| m.experts == 0)
+}
+
+/// Format a module's best score against the expert threshold, for example `0.39 / 0.60`.
+#[must_use]
+pub fn best_vs_threshold(best_score: f64, expert_threshold: f64) -> String {
+    format!("{best_score:.2} / {expert_threshold:.2}")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{fnv1a64, repo_id_for};
+    use super::{build_module_inputs, fnv1a64, others_churn_since, repo_id_for};
+    use fogline_core::{Policy, evaluate_repo};
+    use fogline_git::{AttributionSource, CommitStats, FileStat};
+    use fogline_parse::{Language, ModuleInfo};
+
+    const NOW: i64 = 1_765_000_000;
+
+    fn module(lines: u64) -> ModuleInfo {
+        ModuleInfo {
+            root_path: "src/billing".to_string(),
+            name: "billing".to_string(),
+            language: Language::Rust,
+            files: vec!["src/billing/lib.rs".to_string()],
+            line_count: lines,
+            symbols: Vec::new(),
+            imports: Vec::new(),
+            depends_on: Vec::new(),
+            imported_by: Vec::new(),
+            fan_in: 0,
+        }
+    }
+
+    fn commit(n: usize, email: &str, added: u64, deleted: u64) -> CommitStats {
+        CommitStats {
+            sha: format!("{n:040x}"),
+            author_name: email.to_string(),
+            author_email: email.to_string(),
+            committed_at: NOW,
+            message: format!("change {n}"),
+            files: vec![FileStat {
+                path: "src/billing/lib.rs".to_string(),
+                lines_added: added,
+                lines_deleted: deleted,
+                ai_lines: 0,
+                human_lines: added,
+                unknown_lines: 0,
+            }],
+            ai_lines: 0,
+            human_lines: added,
+            unknown_lines: 0,
+            attribution_source: AttributionSource::None,
+            trailer_agent: None,
+        }
+    }
+
+    /// Score `email` on the single module, given commits oldest first.
+    fn score_of(lines: u64, oldest_first: &[CommitStats], email: &str) -> f64 {
+        let policy = Policy::default();
+        let newest_first: Vec<CommitStats> = oldest_first.iter().rev().cloned().collect();
+        let (inputs, _, _) = build_module_inputs(&[module(lines)], &newest_first, &policy, NOW);
+        let report = evaluate_repo(&inputs, &policy.scoring);
+        report.modules[0].member_scores.get(email).copied().unwrap_or(0.0)
+    }
+
+    #[test]
+    fn change_decay_counts_only_other_authors_churn() {
+        // 100 lines changed after the signal, 30 of them by the signal's own author.
+        assert_eq!(others_churn_since(150, 50, 60, 30), 70);
+        // Nothing after the signal.
+        assert_eq!(others_churn_since(50, 50, 30, 30), 0);
+        // Everything after the signal is the author's own work.
+        assert_eq!(others_churn_since(150, 50, 130, 30), 0);
+    }
+
+    #[test]
+    fn a_sole_author_with_many_commits_scores_like_one_big_commit() {
+        let many: Vec<CommitStats> = (0..10).map(|n| commit(n, "ana@example.com", 10, 0)).collect();
+        let one = [commit(0, "ana@example.com", 100, 0)];
+        let many_score = score_of(100, &many, "ana@example.com");
+        let one_score = score_of(100, &one, "ana@example.com");
+        assert!(
+            many_score >= one_score - 1e-12,
+            "many commits {many_score} should score at least one commit {one_score}"
+        );
+    }
+
+    #[test]
+    fn code_rewritten_by_someone_else_still_loses_evidence() {
+        let alone = [commit(0, "ana@example.com", 100, 0)];
+        let rewritten =
+            [commit(0, "ana@example.com", 100, 0), commit(1, "ben@example.com", 100, 100)];
+        let before = score_of(100, &alone, "ana@example.com");
+        let after = score_of(100, &rewritten, "ana@example.com");
+        assert!(
+            after < before,
+            "rewrite by another author should fade evidence: {after} vs {before}"
+        );
+    }
 
     #[test]
     fn repo_ids_are_stable_and_differ_by_root_path() {
