@@ -70,7 +70,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      # No rust-cache here on purpose: the dry run verifies each crate against the
+      # others as registry packages, and cargo never rebuilds a cached registry
+      # package of the same version, so a restored cache could verify stale code.
       # Packages and builds every publishable crate the way crates.io would, without uploading.
       - run: cargo publish --workspace --dry-run --locked
 
