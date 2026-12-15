@@ -1,0 +1,128 @@
+commit refs/heads/main
+mark :1
+author Alice <alice@example.com> 1765000000 +0000
+committer Alice <alice@example.com> 1765000000 +0000
+data 50
+feat: initial payments, auth, app and util modules
+M 100644 inline .fogline.yml
+data 110
+version: 1
+preset: balanced
+scoring:
+  min_experts: 2
+  critical_paths_add: ["src/payments/**", "src/auth/**"]
+M 100644 inline Cargo.toml
+data 75
+[package]
+name = "single-expert-fixture"
+version = "0.1.0"
+edition = "2024"
+M 100644 inline src/lib.rs
+data 58
+pub mod app;
+pub mod auth;
+pub mod payments;
+pub mod util;
+M 100644 inline src/payments/mod.rs
+data 193
+pub fn charge(cents: u64) -> Result<u64, &'static str> {
+    if cents == 0 {
+        return Err("amount must be positive");
+    }
+    Ok(cents)
+}
+
+pub fn refund(cents: u64) -> u64 {
+    cents
+}
+M 100644 inline src/auth/mod.rs
+data 93
+pub fn verify_token(token: &str) -> bool {
+    token.starts_with("tok_") && token.len() > 8
+}
+M 100644 inline src/util/mod.rs
+data 48
+pub fn clamp_pct(v: u8) -> u8 {
+    v.min(100)
+}
+M 100644 inline src/app/mod.rs
+data 224
+use crate::auth::verify_token;
+use crate::payments::charge;
+
+pub fn checkout(token: &str, cents: u64) -> Result<u64, &'static str> {
+    if !verify_token(token) {
+        return Err("unauthorized");
+    }
+    charge(cents)
+}
+
+commit refs/heads/main
+mark :2
+author Bob <bob@example.com> 1765086400 +0000
+committer Bob <bob@example.com> 1765086400 +0000
+data 46
+feat(auth): add role checks and session expiry
+from :1
+M 100644 inline src/auth/mod.rs
+data 303
+pub fn verify_token(token: &str) -> bool {
+    token.starts_with("tok_") && token.len() > 8
+}
+
+pub fn has_role(roles: &[&str], required: &str) -> bool {
+    roles.iter().any(|r| *r == required)
+}
+
+pub fn is_expired(issued_at: u64, now: u64, ttl: u64) -> bool {
+    now.saturating_sub(issued_at) >= ttl
+}
+
+commit refs/heads/main
+mark :3
+author Alice <alice@example.com> 1765172800 +0000
+committer Alice <alice@example.com> 1765172800 +0000
+data 35
+feat(payments): add fee calculation
+from :2
+M 100644 inline src/payments/mod.rs
+data 263
+pub fn charge(cents: u64) -> Result<u64, &'static str> {
+    if cents == 0 {
+        return Err("amount must be positive");
+    }
+    Ok(cents)
+}
+
+pub fn refund(cents: u64) -> u64 {
+    cents
+}
+
+pub fn fee_cents(cents: u64) -> u64 {
+    (cents * 29) / 1000 + 30
+}
+
+commit refs/heads/main
+mark :4
+author Alice <alice@example.com> 1765259200 +0000
+committer Alice <alice@example.com> 1765259200 +0000
+data 44
+feat(payments): enforce currency upper bound
+from :3
+M 100644 inline src/payments/mod.rs
+data 276
+pub fn charge(cents: u64) -> Result<u64, &'static str> {
+    if cents == 0 || cents > 10_000_000 {
+        return Err("invalid amount");
+    }
+    Ok(cents)
+}
+
+pub fn refund(cents: u64) -> u64 {
+    cents
+}
+
+pub fn fee_cents(cents: u64) -> u64 {
+    (cents * 29) / 1000 + 30
+}
+

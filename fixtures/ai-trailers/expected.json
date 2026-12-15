@@ -1,0 +1,45 @@
+{
+  "fixture": "ai-trailers",
+  "description": "Repository with Co-authored-by trailers naming AI agents plus a baseline commit with no trailer.",
+  "commits": [
+    {
+      "index": 1,
+      "author": "Alice <alice@example.com>",
+      "message": "feat: initialize config parser",
+      "attribution_source": "none",
+      "trailer_agent": null,
+      "ai_lines": 0,
+      "human_lines": 0,
+      "unknown_lines": 4,
+      "files": ["src/config.rs"]
+    },
+    {
+      "index": 2,
+      "author": "Bob <bob@example.com>",
+      "message_summary": "feat: add retry policy",
+      "attribution_source": "trailer",
+      "trailer_agent": "Claude <noreply@anthropic.com>",
+      "ai_lines": 8,
+      "human_lines": 0,
+      "unknown_lines": 0,
+      "files": ["src/retry.rs"]
+    },
+    {
+      "index": 3,
+      "author": "Carol <carol@example.com>",
+      "message_summary": "feat: add metrics counter",
+      "attribution_source": "trailer",
+      "trailer_agent": "GitHub Copilot <copilot@github.com>",
+      "ai_lines": 7,
+      "human_lines": 0,
+      "unknown_lines": 0,
+      "files": ["src/metrics.rs"]
+    }
+  ],
+  "totals": {
+    "commits": 3,
+    "ai_lines": 15,
+    "human_lines": 0,
+    "unknown_lines": 4
+  }
+}

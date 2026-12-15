@@ -1,0 +1,43 @@
+{
+  "fixture": "multi-language",
+  "description": "Repository containing modules in all six languages supported by fogline-parse (Rust, TypeScript, Python, Go, Java, C#).",
+  "languages": ["rust", "typescript", "python", "go", "java", "csharp"],
+  "modules": [
+    {
+      "root_path": "services/billing",
+      "language": "rust",
+      "files": ["services/billing/Cargo.toml", "services/billing/src/lib.rs"],
+      "imports": []
+    },
+    {
+      "root_path": "apps/web",
+      "language": "typescript",
+      "files": ["apps/web/src/index.ts", "apps/web/src/types.ts"],
+      "imports": ["./types"]
+    },
+    {
+      "root_path": "ml/ranker",
+      "language": "python",
+      "files": ["ml/ranker/__init__.py", "ml/ranker/features.py", "ml/ranker/model.py"],
+      "imports": [".features", ".model"]
+    },
+    {
+      "root_path": "cmd/gateway",
+      "language": "go",
+      "files": ["cmd/gateway/go.mod", "cmd/gateway/main.go"],
+      "imports": ["fmt"]
+    },
+    {
+      "root_path": "services/ledger",
+      "language": "java",
+      "files": ["services/ledger/src/main/java/com/acme/Ledger.java"],
+      "imports": []
+    },
+    {
+      "root_path": "services/notify",
+      "language": "csharp",
+      "files": ["services/notify/Notify.csproj", "services/notify/Notifier.cs"],
+      "imports": []
+    }
+  ]
+}

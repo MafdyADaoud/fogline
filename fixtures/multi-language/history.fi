@@ -1,0 +1,91 @@
+commit refs/heads/main
+mark :1
+author Alice <alice@example.com> 1765000000 +0000
+committer Alice <alice@example.com> 1765000000 +0000
+data 47
+feat: add rust, typescript, and python services
+M 100644 inline services/billing/Cargo.toml
+data 61
+[package]
+name = "billing"
+version = "0.1.0"
+edition = "2024"
+M 100644 inline services/billing/src/lib.rs
+data 69
+pub fn invoice_total(items: &[u64]) -> u64 {
+    items.iter().sum()
+}
+M 100644 inline apps/web/src/types.ts
+data 55
+export interface User {
+  id: string;
+  name: string;
+}
+M 100644 inline apps/web/src/index.ts
+data 114
+import type { User } from "./types";
+
+export function formatUser(user: User): string {
+  return ${user.name} ();
+}
+M 100644 inline ml/ranker/__init__.py
+data 55
+from .model import score_item
+
+__all__ = ["score_item"]
+M 100644 inline ml/ranker/features.py
+data 111
+def normalize(val: float, max_val: float) -> float:
+    return 0.0 if max_val <= 0 else min(1.0, val / max_val)
+M 100644 inline ml/ranker/model.py
+data 122
+from .features import normalize
+
+def score_item(clicks: float, views: float) -> float:
+    return normalize(clicks, views)
+
+commit refs/heads/main
+mark :2
+author Bob <bob@example.com> 1765086400 +0000
+committer Bob <bob@example.com> 1765086400 +0000
+data 39
+feat: add go, java, and csharp services
+from :1
+M 100644 inline cmd/gateway/go.mod
+data 35
+module example.com/gateway
+
+go 1.23
+M 100644 inline cmd/gateway/main.go
+data 73
+package main
+
+import "fmt"
+
+func main() {
+	fmt.Println("gateway ready")
+}
+M 100644 inline services/ledger/src/main/java/com/acme/Ledger.java
+data 141
+package com.acme;
+
+public class Ledger {
+    public static long balance(long credits, long debits) {
+        return credits - debits;
+    }
+}
+M 100644 inline services/notify/Notify.csproj
+data 127
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+  </PropertyGroup>
+</Project>
+M 100644 inline services/notify/Notifier.cs
+data 123
+namespace Notify;
+
+public static class Notifier {
+    public static string Format(string recipient) => $"Hi {recipient}";
+}
+

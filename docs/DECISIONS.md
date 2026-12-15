@@ -9,3 +9,4 @@ One dated line per technical choice that [`PLAN.md`](PLAN.md) does not specify. 
 | 2026-12-15 | Workspace lints: `unsafe_code = forbid`, clippy `pedantic` as warnings, CI fails on any warning | Keep the codebase strict from day one |
 | 2026-12-15 | `fogline-core` has no dependencies yet | Keeps the WASM build trivial; serde arrives with the policy file parser (P1-02) |
 | 2026-12-15 | `fogline-core::policy` uses `schemars` 0.8 (`schemas/fogline-policy.schema.json`), `BTreeMap`, and default criticality weights `0.4 / 0.4 / 0.2` | `schemars` 0.8 + `BTreeMap` preserve deterministic JSON Schema and WASM ordering; criticality weights default evenly across churn and incidents (`0.4`) with `0.2` on fan-in until tuned per team |
+| 2026-12-15 | Fixture repos stored as `git fast-import` streams (`history.fi`) plus `expected.json` | Avoids nested `.git` directories in the repo while staying deterministic, diffable, and preserving `refs/notes/ai` git notes |
