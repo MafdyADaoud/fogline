@@ -19,7 +19,9 @@ const goldenPath = path.resolve(
   "../../fogline-core/tests/golden/fixtures_scores.json",
 );
 const golden = JSON.parse(fs.readFileSync(goldenPath, "utf8"));
-const wasmMod = await import(pathToFileURL(path.resolve(pkgPath)).href);
+const imported = await import(pathToFileURL(path.resolve(pkgPath)).href);
+// `wasm-bindgen --target nodejs` emits CommonJS; Node may expose its exports as named or only as `default`.
+const wasmMod = typeof imported.evaluateRepo === "function" ? imported : imported.default;
 
 const sig = (kind, quality, age_days, lines_changed_since) => ({
   kind,
