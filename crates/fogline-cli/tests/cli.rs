@@ -116,6 +116,30 @@ fn demo_and_policy_validate_explain_work_on_repo_policy() {
 }
 
 #[test]
+fn default_scan_database_is_ignored_by_git() {
+    // Privacy: the local database holds per-member emails and scores and must never be
+    // committed by accident.
+    let repo = materialize_fixture("git-ai-notes");
+    let out = Command::new(fogline_bin())
+        .arg("scan")
+        .arg(&repo.path)
+        .args(["--months", "0"])
+        .output()
+        .expect("run fogline scan");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(repo.path.join(".fogline").join("fogline.db").exists());
+
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(&repo.path)
+        .args(["status", "--porcelain", "--untracked-files=all"])
+        .output()
+        .expect("run git status");
+    let untracked = String::from_utf8_lossy(&status.stdout);
+    assert!(untracked.trim().is_empty(), "scan left files git would commit: {untracked}");
+}
+
+#[test]
 fn scan_reports_ai_share_and_is_idempotent_across_reruns() {
     let git_ai_repo = materialize_fixture("git-ai-notes");
     let db_dir = TempDir::new("scan-db");

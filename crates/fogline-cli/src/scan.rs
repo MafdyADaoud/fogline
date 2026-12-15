@@ -1,4 +1,4 @@
-//! `fogline scan` pipeline: git history walk + AST module detection + scoring + local SQLite store.
+//! `fogline scan` pipeline: git history walk + AST module detection + scoring + local `SQLite` store.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -86,7 +86,7 @@ struct ModuleAccum {
 ///
 /// # Errors
 ///
-/// Returns an error if policy loading, AST module parsing, git traversal, or SQLite persistence
+/// Returns an error if policy loading, AST module parsing, git traversal, or `SQLite` persistence
 /// fails.
 pub fn run_scan_pipeline(
     repo_path: &Path,
@@ -169,7 +169,11 @@ pub fn run_scan_pipeline(
     };
 
     if persist {
-        let default_db = repo_path.join(".fogline").join("fogline.db");
+        let default_dir = repo_path.join(".fogline");
+        let default_db = default_dir.join("fogline.db");
+        if db_path.is_none() {
+            ignore_state_dir(&default_dir)?;
+        }
         let target_db = db_path.unwrap_or(&default_db);
         persist_scan_sqlite(
             target_db,
@@ -185,6 +189,21 @@ pub fn run_scan_pipeline(
     }
 
     Ok(summary)
+}
+
+/// Create `<repo>/.fogline/` with a `.gitignore` that ignores everything in it.
+///
+/// The database holds every author's email and per-module scores. Without this, a routine
+/// `git add .` would commit individual data into the repository for anyone with read access.
+fn ignore_state_dir(dir: &Path) -> Result<()> {
+    fs::create_dir_all(dir)
+        .with_context(|| format!("failed to create state directory `{}`", dir.display()))?;
+    let gitignore = dir.join(".gitignore");
+    if !gitignore.exists() {
+        fs::write(&gitignore, "# Fogline local state: individual data, never commit.\n*\n")
+            .with_context(|| format!("failed to write `{}`", gitignore.display()))?;
+    }
+    Ok(())
 }
 
 #[allow(clippy::cast_precision_loss)]

@@ -31,10 +31,10 @@ enum Command {
         /// Months of history to read (`0` reads full history).
         #[arg(long, default_value_t = 12)]
         months: u32,
-        /// Local SQLite database path (defaults to `<path>/.fogline/fogline.db`).
+        /// Local `SQLite` database path (defaults to `<path>/.fogline/fogline.db`).
         #[arg(long)]
         db: Option<PathBuf>,
-        /// Skip writing scan results to the local SQLite store.
+        /// Skip writing scan results to the local `SQLite` store.
         #[arg(long)]
         no_store: bool,
     },
