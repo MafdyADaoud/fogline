@@ -104,6 +104,7 @@ fn demo_and_policy_validate_explain_work_on_repo_policy() {
     assert!(exp_out.contains("Critical path match: yes"));
     assert!(exp_out.contains("core-soft-gate"));
     assert!(exp_out.contains("[source: repo]"));
+    assert!(exp_out.contains("require_consent has no effect yet"), "stdout: {exp_out}");
 
     let tmp = TempDir::new("bad-policy");
     let bad_file = tmp.path.join(".fogline.yml");
