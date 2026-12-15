@@ -692,6 +692,10 @@ name = "fogline-wasm"
 version = "0.0.1"
 dependencies = [
  "fogline-core",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "wasm-bindgen",
 ]
 
 [[package]]
