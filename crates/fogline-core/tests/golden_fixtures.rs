@@ -253,14 +253,59 @@ fn golden_fixture_scores_match_committed_snapshot_and_invariants() {
     assert_eq!(suite.ai_trailers.modules[0].experts, 0);
     assert_eq!(suite.multi_language.modules.len(), 6);
 
-    let actual = render_golden(&suite);
-    let expected = fs::read_to_string(golden_path())
-        .expect("read golden/fixtures_scores.json")
-        .replace("\r\n", "\n");
-    assert_eq!(
-        actual, expected,
-        "golden snapshot mismatch; run `cargo test -p fogline-core --test golden_fixtures -- --ignored` if intentional"
+    let actual = serde_json::to_value(&suite).expect("serialize golden suite");
+    let expected: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(golden_path()).expect("read golden/fixtures_scores.json"),
+    )
+    .expect("parse golden/fixtures_scores.json");
+    let mut mismatches = Vec::new();
+    compare_json("$", &actual, &expected, &mut mismatches);
+    assert!(
+        mismatches.is_empty(),
+        "golden snapshot mismatch (run `cargo test -p fogline-core --test golden_fixtures -- --ignored` if intentional):\n{}",
+        mismatches.join("\n")
     );
+}
+
+/// Absolute tolerance for floating-point fields. `exp`/`exp2` come from each platform's maths
+/// library and can differ in the last bit between Linux, macOS, Windows and WASM; anything above
+/// this tolerance is a real behaviour change.
+const FLOAT_TOLERANCE: f64 = 1e-9;
+
+fn compare_json(
+    path: &str,
+    actual: &serde_json::Value,
+    expected: &serde_json::Value,
+    out: &mut Vec<String>,
+) {
+    use serde_json::Value;
+    match (actual, expected) {
+        (Value::Number(a), Value::Number(e)) => {
+            let (a, e) = (a.as_f64().unwrap_or(f64::NAN), e.as_f64().unwrap_or(f64::NAN));
+            if (a - e).abs() > FLOAT_TOLERANCE || a.is_nan() != e.is_nan() {
+                out.push(format!("{path}: got {a}, expected {e}"));
+            }
+        }
+        (Value::Object(a), Value::Object(e)) => {
+            for key in a.keys().chain(e.keys().filter(|k| !a.contains_key(*k))) {
+                match (a.get(key), e.get(key)) {
+                    (Some(av), Some(ev)) => compare_json(&format!("{path}.{key}"), av, ev, out),
+                    (Some(_), None) => out.push(format!("{path}.{key}: not in snapshot")),
+                    (None, _) => out.push(format!("{path}.{key}: missing from result")),
+                }
+            }
+        }
+        (Value::Array(a), Value::Array(e)) => {
+            if a.len() != e.len() {
+                out.push(format!("{path}: {} items, expected {}", a.len(), e.len()));
+            }
+            for (i, (av, ev)) in a.iter().zip(e).enumerate() {
+                compare_json(&format!("{path}[{i}]"), av, ev, out);
+            }
+        }
+        _ if actual == expected => {}
+        _ => out.push(format!("{path}: got {actual}, expected {expected}")),
+    }
 }
 
 #[test]
