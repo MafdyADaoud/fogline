@@ -31,7 +31,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
   - JSON Schema generated with `schemars` and committed; resolver has unit tests for every rule in "Configuration system"
 - [x] **P1-03** `fogline-git`: history walk with `gix`, per-commit file stats, Git AI notes reader, trailer parser
   - Correct attribution on all fixtures; unknown lines stay `unknown`
-- [ ] **P1-04** `fogline-parse`: tree-sitter for Rust, TypeScript/JavaScript, Python, C#, Go, Java; module detection; fan-in from imports
+- [x] **P1-04** `fogline-parse`: tree-sitter for Rust, TypeScript/JavaScript, Python, C#, Go, Java; module detection; fan-in from imports
   - Module boundaries match the fixtures' expected lists
 - [ ] **P1-05** Scoring engine (formulas 1–6)
   - Property tests from "Scoring engine" pass; golden tests on fixtures
