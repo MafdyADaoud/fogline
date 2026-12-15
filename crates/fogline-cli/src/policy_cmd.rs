@@ -99,6 +99,7 @@ pub fn run_explain(file: &Path, target_path: &str) -> Result<()> {
         ("scoring.half_life_days", p.scoring.half_life_days.to_string()),
         ("scoring.tau", p.scoring.tau.to_string()),
         ("scoring.expert_threshold", p.scoring.expert_threshold.to_string()),
+        ("scoring.critical_threshold", p.scoring.critical_threshold.to_string()),
         ("scoring.min_experts", p.scoring.min_experts.to_string()),
         ("scoring.critical_paths", format!("{:?}", p.scoring.critical_paths)),
         ("selfcheck.questions", p.selfcheck.questions.to_string()),

@@ -127,6 +127,7 @@ fn initial_provenance(preset: Preset, policy: &Policy) -> BTreeMap<String, Polic
         "scoring.tau",
         "scoring.expert_threshold",
         "scoring.min_experts",
+        "scoring.critical_threshold",
         "scoring.critical_paths",
         "scoring.criticality_weights.churn",
         "scoring.criticality_weights.incidents",
@@ -327,6 +328,13 @@ fn apply_scoring_layer(
         &mut target.min_experts,
         scoring.min_experts,
         "scoring.min_experts",
+        source,
+        provenance,
+    );
+    set_opt(
+        &mut target.critical_threshold,
+        scoring.critical_threshold,
+        "scoring.critical_threshold",
         source,
         provenance,
     );

@@ -319,12 +319,23 @@ pub struct ScoringConfig {
     pub expert_threshold: f64,
     /// Minimum experts a critical module needs (`E`).
     pub min_experts: u32,
+    /// Criticality at or above which a module counts as critical. Modules matching
+    /// `critical_paths` are floored at this value. Defaults to `0.5` when a serialized config
+    /// predates the field.
+    #[serde(default = "default_critical_threshold")]
+    pub critical_threshold: f64,
     /// Glob patterns for modules forced critical regardless of heuristics.
     pub critical_paths: Vec<String>,
     /// Per-signal-kind weights `w`.
     pub weights: BTreeMap<SignalKind, f64>,
     /// Weights `a`, `b`, `c` for module criticality.
     pub criticality_weights: CriticalityWeights,
+}
+
+/// Default criticality threshold (`0.5`) shared by every preset.
+#[must_use]
+pub const fn default_critical_threshold() -> f64 {
+    0.5
 }
 
 impl ScoringConfig {
@@ -361,6 +372,9 @@ pub struct ScoringLayer {
     /// Override minimum experts per critical module `E`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_experts: Option<u32>,
+    /// Override the criticality threshold for critical modules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub critical_threshold: Option<f64>,
     /// Replace critical path globs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub critical_paths: Option<Vec<String>>,

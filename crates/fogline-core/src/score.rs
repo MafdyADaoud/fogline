@@ -130,10 +130,25 @@ pub fn criticality(inputs: CriticalityInputs, weights: &CriticalityWeights) -> f
     raw.clamp(0.0, 1.0)
 }
 
-/// Whether a module is critical (`criticality >= 0.5` or explicitly listed in policy).
+/// Criticality after policy overrides: a module listed in `scoring.critical_paths` is floored
+/// at `critical_threshold`, so it carries debt in line with other critical modules (Formula 4).
 #[must_use]
-pub fn is_critical(criticality_score: f64, listed_in_config: bool) -> bool {
-    listed_in_config || criticality_score >= 0.5
+pub fn effective_criticality(
+    criticality_score: f64,
+    listed_in_config: bool,
+    critical_threshold: f64,
+) -> f64 {
+    if listed_in_config { criticality_score.max(critical_threshold) } else { criticality_score }
+}
+
+/// Whether a module is critical (`criticality >= critical_threshold` or listed in policy).
+#[must_use]
+pub fn is_critical(
+    criticality_score: f64,
+    listed_in_config: bool,
+    critical_threshold: f64,
+) -> bool {
+    listed_in_config || criticality_score >= critical_threshold
 }
 
 /// Compute one member's understanding score on a module under `config` (Formulas 1 and 2).
@@ -206,8 +221,12 @@ pub fn evaluate_module(input: &ModuleInput, config: &ScoringConfig) -> ModuleSco
     }
     let scores_vec: Vec<f64> = member_scores.values().copied().collect();
     let experts = count_experts(&scores_vec, config.expert_threshold);
-    let crit = criticality(input.criticality_inputs, &config.criticality_weights);
-    let critical = is_critical(crit, input.listed_critical);
+    let crit = effective_criticality(
+        criticality(input.criticality_inputs, &config.criticality_weights),
+        input.listed_critical,
+        config.critical_threshold,
+    );
+    let critical = is_critical(crit, input.listed_critical, config.critical_threshold);
     let debt = comprehension_debt(crit, experts, config.min_experts, input.ai_share);
 
     ModuleScoreReport {
@@ -309,5 +328,44 @@ mod tests {
     fn debt_is_zero_once_a_module_is_covered() {
         assert!(comprehension_debt(1.0, 2, 2, 0.9).abs() < EPS);
         assert!(comprehension_debt(1.0, 0, 2, 1.0) > comprehension_debt(1.0, 1, 2, 1.0));
+    }
+
+    #[test]
+    fn critical_threshold_comes_from_policy() {
+        assert!(is_critical(0.5, false, 0.5));
+        assert!(!is_critical(0.45, false, 0.5));
+        assert!(is_critical(0.45, false, 0.4));
+        assert!(!is_critical(0.5, false, 0.6));
+        assert!(is_critical(0.0, true, 0.6));
+    }
+
+    #[test]
+    fn listed_critical_paths_are_floored_at_the_threshold() {
+        assert!((effective_criticality(0.1, true, 0.5) - 0.5).abs() < EPS);
+        assert!((effective_criticality(0.8, true, 0.5) - 0.8).abs() < EPS);
+        assert!((effective_criticality(0.1, false, 0.5) - 0.1).abs() < EPS);
+    }
+
+    #[test]
+    fn a_listed_quiet_module_carries_debt_like_other_critical_modules() {
+        let config = crate::Policy::from_preset(crate::Preset::Balanced).scoring;
+        let module = |listed_critical| ModuleInput {
+            root_path: "src/auth".to_string(),
+            line_count: 10,
+            ai_share: 0.5,
+            criticality_inputs: CriticalityInputs { churn: 0.1, ..CriticalityInputs::default() },
+            listed_critical,
+            member_signals: Vec::new(),
+        };
+        let listed = evaluate_module(&module(true), &config);
+        let unlisted = evaluate_module(&module(false), &config);
+        assert!(listed.is_critical);
+        assert!(!unlisted.is_critical);
+        assert!((listed.criticality - config.critical_threshold).abs() < EPS);
+        assert!(listed.comprehension_debt > unlisted.comprehension_debt);
+
+        let stricter = ScoringConfig { critical_threshold: 0.7, ..config };
+        let floored = evaluate_module(&module(true), &stricter);
+        assert!((floored.criticality - 0.7).abs() < EPS);
     }
 }

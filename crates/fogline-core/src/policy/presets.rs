@@ -72,6 +72,7 @@ impl Policy {
                 tau: 2.0,
                 expert_threshold: 0.6,
                 min_experts: 2,
+                critical_threshold: super::types::default_critical_threshold(),
                 critical_paths: Vec::new(),
                 weights: default_weights(),
                 criticality_weights: CriticalityWeights { churn: 0.4, incidents: 0.4, fanin: 0.2 },
