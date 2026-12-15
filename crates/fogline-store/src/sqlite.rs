@@ -3,10 +3,11 @@
 use std::path::Path;
 
 use fogline_core::VisibilityLevel;
-use sqlx::Row;
 use sqlx::sqlite::{
-    SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous,
+    Sqlite, SqliteConnectOptions, SqliteExecutor, SqliteJournalMode, SqlitePool, SqlitePoolOptions,
+    SqliteSynchronous,
 };
+use sqlx::{Row, Transaction};
 
 use crate::error::StoreError;
 use crate::models::{
@@ -67,29 +68,26 @@ impl SqliteStore {
         Ok(Self { pool })
     }
 
+    /// Start a [`ScanWriter`]: every write made through it lands in one transaction.
+    ///
+    /// Nothing is visible to readers until [`ScanWriter::commit`]; dropping the writer (for
+    /// example after an error or an interrupted scan) rolls everything back, so the database
+    /// keeps the previous complete scan.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the transaction cannot be started.
+    pub async fn begin_scan(&self) -> Result<ScanWriter, StoreError> {
+        Ok(ScanWriter { tx: self.pool.begin().await? })
+    }
+
     /// Insert or update a repository by `root_path`, returning its canonical stored ID.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
     pub async fn upsert_repo(&self, repo: &RepoRecord) -> Result<String, StoreError> {
-        let row = sqlx::query(
-            "INSERT INTO repos (id, root_path, name, default_branch, deployment_mode)
-             VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT(root_path) DO UPDATE SET
-                 name = excluded.name,
-                 default_branch = excluded.default_branch,
-                 deployment_mode = excluded.deployment_mode
-             RETURNING id",
-        )
-        .bind(&repo.id)
-        .bind(&repo.root_path)
-        .bind(&repo.name)
-        .bind(&repo.default_branch)
-        .bind(&repo.deployment_mode)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(row.try_get("id")?)
+        upsert_repo_on(&self.pool, repo).await
     }
 
     /// Insert or update a member by `email`, returning their canonical stored ID.
@@ -102,29 +100,7 @@ impl SqliteStore {
     ///
     /// Returns [`StoreError`] if serialization or the `SQLite` query fails.
     pub async fn upsert_member(&self, member: &MemberRecord) -> Result<String, StoreError> {
-        let consent_json = serde_json::to_string(&member.consent)?;
-        let row = sqlx::query(
-            "INSERT INTO members
-                (id, display_name, role, email, identities_json, consent_json, timezone, working_week_json)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(email) DO UPDATE SET
-                 display_name = excluded.display_name,
-                 identities_json = excluded.identities_json,
-                 timezone = excluded.timezone,
-                 working_week_json = excluded.working_week_json
-             RETURNING id",
-        )
-        .bind(&member.id)
-        .bind(&member.display_name)
-        .bind(member.role.as_str())
-        .bind(&member.email)
-        .bind(&member.identities_json)
-        .bind(consent_json)
-        .bind(&member.timezone)
-        .bind(&member.working_week_json)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(row.try_get("id")?)
+        upsert_member_on(&self.pool, member).await
     }
 
     /// Insert or update a module by `(repo_id, root_path)`, returning its canonical stored ID.
@@ -133,33 +109,7 @@ impl SqliteStore {
     ///
     /// Returns [`StoreError`] if integer conversion or the `SQLite` query fails.
     pub async fn upsert_module(&self, module: &ModuleRecord) -> Result<String, StoreError> {
-        let line_count = i64::try_from(module.line_count).unwrap_or(i64::MAX);
-        let fan_in = i64::from(module.fan_in);
-        let row = sqlx::query(
-            "INSERT INTO modules
-                (id, repo_id, root_path, name, language, criticality, criticality_inputs_json, line_count, fan_in)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(repo_id, root_path) DO UPDATE SET
-                 name = excluded.name,
-                 language = excluded.language,
-                 criticality = excluded.criticality,
-                 criticality_inputs_json = excluded.criticality_inputs_json,
-                 line_count = excluded.line_count,
-                 fan_in = excluded.fan_in
-             RETURNING id",
-        )
-        .bind(&module.id)
-        .bind(&module.repo_id)
-        .bind(&module.root_path)
-        .bind(&module.name)
-        .bind(&module.language)
-        .bind(module.criticality)
-        .bind(&module.criticality_inputs_json)
-        .bind(line_count)
-        .bind(fan_in)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(row.try_get("id")?)
+        upsert_module_on(&self.pool, module).await
     }
 
     /// Insert or update a commit summary by `(repo_id, sha)`.
@@ -168,32 +118,7 @@ impl SqliteStore {
     ///
     /// Returns [`StoreError::Database`] if the query fails.
     pub async fn upsert_commit(&self, commit: &CommitRecord) -> Result<(), StoreError> {
-        let ai_lines = i64::try_from(commit.ai_lines).unwrap_or(i64::MAX);
-        let human_lines = i64::try_from(commit.human_lines).unwrap_or(i64::MAX);
-        let unknown_lines = i64::try_from(commit.unknown_lines).unwrap_or(i64::MAX);
-        sqlx::query(
-            "INSERT INTO commits
-                (repo_id, sha, author_member_id, committed_at, ai_lines, human_lines, unknown_lines, attribution_source)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(repo_id, sha) DO UPDATE SET
-                 author_member_id = excluded.author_member_id,
-                 committed_at = excluded.committed_at,
-                 ai_lines = excluded.ai_lines,
-                 human_lines = excluded.human_lines,
-                 unknown_lines = excluded.unknown_lines,
-                 attribution_source = excluded.attribution_source",
-        )
-        .bind(&commit.repo_id)
-        .bind(&commit.sha)
-        .bind(&commit.author_member_id)
-        .bind(commit.committed_at)
-        .bind(ai_lines)
-        .bind(human_lines)
-        .bind(unknown_lines)
-        .bind(&commit.attribution_source)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
+        upsert_commit_on(&self.pool, commit).await
     }
 
     /// Append a signal idempotently by unique `source_ref`.
@@ -205,22 +130,7 @@ impl SqliteStore {
     ///
     /// Returns [`StoreError::Database`] if the query fails.
     pub async fn record_signal(&self, signal: &SignalRecord) -> Result<bool, StoreError> {
-        let res = sqlx::query(
-            "INSERT OR IGNORE INTO signals
-                (id, member_id, module_id, kind, quality, occurred_at, source_ref, evidence_json)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&signal.id)
-        .bind(&signal.member_id)
-        .bind(&signal.module_id)
-        .bind(signal.kind.as_str())
-        .bind(signal.quality)
-        .bind(signal.occurred_at)
-        .bind(&signal.source_ref)
-        .bind(&signal.evidence_json)
-        .execute(&self.pool)
-        .await?;
-        Ok(res.rows_affected() > 0)
+        record_signal_on(&self.pool, signal).await
     }
 
     /// Insert or update a derived comprehension score for `(member_id, module_id)`.
@@ -229,23 +139,7 @@ impl SqliteStore {
     ///
     /// Returns [`StoreError::Database`] if the query fails.
     pub async fn upsert_score(&self, score: &ComprehensionScoreRecord) -> Result<(), StoreError> {
-        let signal_count = i64::from(score.signal_count);
-        sqlx::query(
-            "INSERT INTO comprehension_scores (member_id, module_id, score, computed_at, signal_count)
-             VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT(member_id, module_id) DO UPDATE SET
-                 score = excluded.score,
-                 computed_at = excluded.computed_at,
-                 signal_count = excluded.signal_count",
-        )
-        .bind(&score.member_id)
-        .bind(&score.module_id)
-        .bind(score.score)
-        .bind(score.computed_at)
-        .bind(signal_count)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
+        upsert_score_on(&self.pool, score).await
     }
 
     /// Load a member by ID.
@@ -428,4 +322,244 @@ impl SqliteStore {
         u64::try_from(count)
             .map_err(|_| StoreError::InvalidValue { field: "count", value: count.to_string() })
     }
+}
+
+/// A batch of scan writes in one `SQLite` transaction, from [`SqliteStore::begin_scan`].
+///
+/// Call [`Self::commit`] once the whole scan is written. Dropping the writer without
+/// committing rolls back every write made through it.
+#[derive(Debug)]
+pub struct ScanWriter {
+    tx: Transaction<'static, Sqlite>,
+}
+
+impl ScanWriter {
+    /// Make every write in this batch visible at once.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the commit fails; nothing is written then.
+    pub async fn commit(self) -> Result<(), StoreError> {
+        self.tx.commit().await?;
+        Ok(())
+    }
+
+    /// Same as [`SqliteStore::upsert_repo`], inside this batch.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if the query fails.
+    pub async fn upsert_repo(&mut self, repo: &RepoRecord) -> Result<String, StoreError> {
+        upsert_repo_on(&mut *self.tx, repo).await
+    }
+
+    /// Same as [`SqliteStore::upsert_member`], inside this batch.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if the query fails.
+    pub async fn upsert_member(&mut self, member: &MemberRecord) -> Result<String, StoreError> {
+        upsert_member_on(&mut *self.tx, member).await
+    }
+
+    /// Same as [`SqliteStore::upsert_module`], inside this batch.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if the query fails.
+    pub async fn upsert_module(&mut self, module: &ModuleRecord) -> Result<String, StoreError> {
+        upsert_module_on(&mut *self.tx, module).await
+    }
+
+    /// Same as [`SqliteStore::upsert_commit`], inside this batch.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if the query fails.
+    pub async fn upsert_commit(&mut self, commit: &CommitRecord) -> Result<(), StoreError> {
+        upsert_commit_on(&mut *self.tx, commit).await
+    }
+
+    /// Same as [`SqliteStore::record_signal`], inside this batch.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if the query fails.
+    pub async fn record_signal(&mut self, signal: &SignalRecord) -> Result<bool, StoreError> {
+        record_signal_on(&mut *self.tx, signal).await
+    }
+
+    /// Same as [`SqliteStore::upsert_score`], inside this batch.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if the query fails.
+    pub async fn upsert_score(
+        &mut self,
+        score: &ComprehensionScoreRecord,
+    ) -> Result<(), StoreError> {
+        upsert_score_on(&mut *self.tx, score).await
+    }
+}
+
+async fn upsert_repo_on<'e, E: SqliteExecutor<'e>>(
+    exec: E,
+    repo: &RepoRecord,
+) -> Result<String, StoreError> {
+    let row = sqlx::query(
+        "INSERT INTO repos (id, root_path, name, default_branch, deployment_mode)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(root_path) DO UPDATE SET
+             name = excluded.name,
+             default_branch = excluded.default_branch,
+             deployment_mode = excluded.deployment_mode
+         RETURNING id",
+    )
+    .bind(&repo.id)
+    .bind(&repo.root_path)
+    .bind(&repo.name)
+    .bind(&repo.default_branch)
+    .bind(&repo.deployment_mode)
+    .fetch_one(exec)
+    .await?;
+    Ok(row.try_get("id")?)
+}
+
+async fn upsert_member_on<'e, E: SqliteExecutor<'e>>(
+    exec: E,
+    member: &MemberRecord,
+) -> Result<String, StoreError> {
+    let consent_json = serde_json::to_string(&member.consent)?;
+    let row = sqlx::query(
+        "INSERT INTO members
+            (id, display_name, role, email, identities_json, consent_json, timezone, working_week_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(email) DO UPDATE SET
+             display_name = excluded.display_name,
+             identities_json = excluded.identities_json,
+             timezone = excluded.timezone,
+             working_week_json = excluded.working_week_json
+         RETURNING id",
+    )
+    .bind(&member.id)
+    .bind(&member.display_name)
+    .bind(member.role.as_str())
+    .bind(&member.email)
+    .bind(&member.identities_json)
+    .bind(consent_json)
+    .bind(&member.timezone)
+    .bind(&member.working_week_json)
+    .fetch_one(exec)
+    .await?;
+    Ok(row.try_get("id")?)
+}
+
+async fn upsert_module_on<'e, E: SqliteExecutor<'e>>(
+    exec: E,
+    module: &ModuleRecord,
+) -> Result<String, StoreError> {
+    let line_count = i64::try_from(module.line_count).unwrap_or(i64::MAX);
+    let fan_in = i64::from(module.fan_in);
+    let row = sqlx::query(
+        "INSERT INTO modules
+            (id, repo_id, root_path, name, language, criticality, criticality_inputs_json, line_count, fan_in)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(repo_id, root_path) DO UPDATE SET
+             name = excluded.name,
+             language = excluded.language,
+             criticality = excluded.criticality,
+             criticality_inputs_json = excluded.criticality_inputs_json,
+             line_count = excluded.line_count,
+             fan_in = excluded.fan_in
+         RETURNING id",
+    )
+    .bind(&module.id)
+    .bind(&module.repo_id)
+    .bind(&module.root_path)
+    .bind(&module.name)
+    .bind(&module.language)
+    .bind(module.criticality)
+    .bind(&module.criticality_inputs_json)
+    .bind(line_count)
+    .bind(fan_in)
+    .fetch_one(exec)
+    .await?;
+    Ok(row.try_get("id")?)
+}
+
+async fn upsert_commit_on<'e, E: SqliteExecutor<'e>>(
+    exec: E,
+    commit: &CommitRecord,
+) -> Result<(), StoreError> {
+    let ai_lines = i64::try_from(commit.ai_lines).unwrap_or(i64::MAX);
+    let human_lines = i64::try_from(commit.human_lines).unwrap_or(i64::MAX);
+    let unknown_lines = i64::try_from(commit.unknown_lines).unwrap_or(i64::MAX);
+    sqlx::query(
+        "INSERT INTO commits
+            (repo_id, sha, author_member_id, committed_at, ai_lines, human_lines, unknown_lines, attribution_source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(repo_id, sha) DO UPDATE SET
+             author_member_id = excluded.author_member_id,
+             committed_at = excluded.committed_at,
+             ai_lines = excluded.ai_lines,
+             human_lines = excluded.human_lines,
+             unknown_lines = excluded.unknown_lines,
+             attribution_source = excluded.attribution_source",
+    )
+    .bind(&commit.repo_id)
+    .bind(&commit.sha)
+    .bind(&commit.author_member_id)
+    .bind(commit.committed_at)
+    .bind(ai_lines)
+    .bind(human_lines)
+    .bind(unknown_lines)
+    .bind(&commit.attribution_source)
+    .execute(exec)
+    .await?;
+    Ok(())
+}
+
+async fn record_signal_on<'e, E: SqliteExecutor<'e>>(
+    exec: E,
+    signal: &SignalRecord,
+) -> Result<bool, StoreError> {
+    let res = sqlx::query(
+        "INSERT OR IGNORE INTO signals
+            (id, member_id, module_id, kind, quality, occurred_at, source_ref, evidence_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&signal.id)
+    .bind(&signal.member_id)
+    .bind(&signal.module_id)
+    .bind(signal.kind.as_str())
+    .bind(signal.quality)
+    .bind(signal.occurred_at)
+    .bind(&signal.source_ref)
+    .bind(&signal.evidence_json)
+    .execute(exec)
+    .await?;
+    Ok(res.rows_affected() > 0)
+}
+
+async fn upsert_score_on<'e, E: SqliteExecutor<'e>>(
+    exec: E,
+    score: &ComprehensionScoreRecord,
+) -> Result<(), StoreError> {
+    let signal_count = i64::from(score.signal_count);
+    sqlx::query(
+        "INSERT INTO comprehension_scores (member_id, module_id, score, computed_at, signal_count)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(member_id, module_id) DO UPDATE SET
+             score = excluded.score,
+             computed_at = excluded.computed_at,
+             signal_count = excluded.signal_count",
+    )
+    .bind(&score.member_id)
+    .bind(&score.module_id)
+    .bind(score.score)
+    .bind(score.computed_at)
+    .bind(signal_count)
+    .execute(exec)
+    .await?;
+    Ok(())
 }
