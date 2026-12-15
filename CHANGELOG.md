@@ -18,3 +18,4 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 - CI and Release workflows: added `rustsec/audit-check` (`cargo audit`) to PR CI and `.github/workflows/release.yml` building keyless Cosign-signed binaries for Linux, macOS (`aarch64` & `x86_64`), and Windows.
 - `fogline-wasm`: `wasm-bindgen` `cdylib`/`rlib` wrapper over `fogline-core` (`evaluateRepo`, `evaluateModule`, `memberScore`, `resolvePolicy`, `balancedScoringConfig`) with native-vs-WASM parity tests across all four fixtures.
 - `fogline-parse`: `tree-sitter` parsers for Rust, TypeScript, JavaScript, Python, C#, Go and Java, logical module boundary detection, and cross-module import fan-in.
+- `fogline-cli`: working `fogline scan` (git history walk + tree-sitter modules + scoring + idempotent local SQLite store at `.fogline/fogline.db`), `fogline map --html` (self-contained fog-of-war HTML report), and `fogline policy validate|explain`.

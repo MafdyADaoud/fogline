@@ -1,0 +1,236 @@
+//! Integration tests for `fogline` CLI (`scan`, `map --html`, `policy validate|explain`, `demo`).
+
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use fogline_core::{
+    CriticalityInputs, MemberSignals, ModuleInput, Policy, Preset, Signal, SignalKind,
+    evaluate_repo,
+};
+use fogline_store::SqliteStore;
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let seq = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir()
+            .join(format!("fogline-cli-{name}-{}-{nanos}-{seq}", std::process::id()));
+        if dir.exists() {
+            let _ = fs::remove_dir_all(&dir);
+        }
+        fs::create_dir_all(&dir).expect("create temp dir");
+        Self { path: dir }
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn fogline_bin() -> &'static Path {
+    Path::new(env!("CARGO_BIN_EXE_fogline"))
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
+}
+
+fn run_git(repo: &Path, args: &[&str]) {
+    let out = Command::new("git").arg("-C").arg(repo).args(args).output().expect("run git");
+    assert!(
+        out.status.success(),
+        "git {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn materialize_fixture(name: &str) -> TempDir {
+    let fdir = repo_root().join("fixtures").join(name);
+    let repo = TempDir::new(name);
+    run_git(&repo.path, &["init", "-b", "main"]);
+    let stream = File::open(fdir.join("history.fi")).expect("open history.fi");
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(&repo.path)
+        .args(["fast-import", "--quiet"])
+        .stdin(Stdio::from(stream))
+        .status()
+        .expect("run git fast-import");
+    assert!(status.success(), "git fast-import failed for {name}");
+    run_git(&repo.path, &["checkout", "-f", "main", "--quiet"]);
+    repo
+}
+
+#[test]
+fn demo_and_policy_validate_explain_work_on_repo_policy() {
+    let root = repo_root();
+
+    let demo = Command::new(fogline_bin()).arg("demo").output().expect("run fogline demo");
+    assert!(demo.status.success());
+    let demo_out = String::from_utf8_lossy(&demo.stdout);
+    assert!(demo_out.contains("Fogline scoring demo"));
+
+    let policy_file = root.join(".fogline.yml");
+    let val = Command::new(fogline_bin())
+        .args(["policy", "validate", "--file"])
+        .arg(&policy_file)
+        .output()
+        .expect("run policy validate");
+    assert!(val.status.success(), "{}", String::from_utf8_lossy(&val.stderr));
+    let val_out = String::from_utf8_lossy(&val.stdout);
+    assert!(val_out.contains("OK:"));
+    assert!(val_out.contains("visibility=Private"));
+
+    let exp = Command::new(fogline_bin())
+        .args(["policy", "explain", "crates/fogline-core/src/score.rs", "--file"])
+        .arg(&policy_file)
+        .output()
+        .expect("run policy explain");
+    assert!(exp.status.success(), "{}", String::from_utf8_lossy(&exp.stderr));
+    let exp_out = String::from_utf8_lossy(&exp.stdout);
+    assert!(exp_out.contains("Critical path match: yes"));
+    assert!(exp_out.contains("core-soft-gate"));
+    assert!(exp_out.contains("[source: repo]"));
+
+    let tmp = TempDir::new("bad-policy");
+    let bad_file = tmp.path.join(".fogline.yml");
+    fs::write(&bad_file, "version: 99\npreset: balanced\n").expect("write bad policy");
+    let bad = Command::new(fogline_bin())
+        .args(["policy", "validate", "--file"])
+        .arg(&bad_file)
+        .output()
+        .expect("run policy validate on invalid file");
+    assert!(!bad.status.success());
+}
+
+#[test]
+fn scan_reports_ai_share_and_is_idempotent_across_reruns() {
+    let git_ai_repo = materialize_fixture("git-ai-notes");
+    let db_dir = TempDir::new("scan-db");
+    let db_path = db_dir.path.join("fogline.db");
+
+    for _ in 0..2 {
+        let out = Command::new(fogline_bin())
+            .arg("scan")
+            .arg(&git_ai_repo.path)
+            .args(["--months", "0", "--db"])
+            .arg(&db_path)
+            .output()
+            .expect("run fogline scan");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.contains("AI: 16, Human: 4, Unknown: 10"), "stdout: {stdout}");
+        assert!(stdout.contains("AI share: 53.3%"), "stdout: {stdout}");
+        assert!(stdout.contains("Critical modules:"), "stdout: {stdout}");
+    }
+
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+    rt.block_on(async {
+        let store = SqliteStore::open_path(&db_path).await.expect("open db");
+        assert_eq!(store.count_rows("repos").await.expect("repos"), 1);
+        assert_eq!(store.count_rows("commits").await.expect("commits"), 3);
+        assert_eq!(store.count_rows("signals").await.expect("signals"), 3);
+    });
+
+    let trailers_repo = materialize_fixture("ai-trailers");
+    let trailers_out = Command::new(fogline_bin())
+        .arg("scan")
+        .arg(&trailers_repo.path)
+        .args(["--months", "0", "--no-store"])
+        .output()
+        .expect("scan ai-trailers");
+    assert!(trailers_out.status.success());
+    let trailers_stdout = String::from_utf8_lossy(&trailers_out.stdout);
+    assert!(trailers_stdout.contains("AI: 15, Human: 0, Unknown: 4"), "stdout: {trailers_stdout}");
+    assert!(trailers_stdout.contains("AI share: 78.9%"), "stdout: {trailers_stdout}");
+}
+
+#[test]
+fn scan_and_map_html_report_critical_modules_and_coverage() {
+    let repo = materialize_fixture("single-expert-critical");
+    let out_dir = TempDir::new("map-out");
+    let html_path = out_dir.path.join("map.html");
+
+    let scan = Command::new(fogline_bin())
+        .arg("scan")
+        .arg(&repo.path)
+        .args(["--months", "0", "--no-store"])
+        .output()
+        .expect("scan single-expert-critical");
+    assert!(scan.status.success(), "{}", String::from_utf8_lossy(&scan.stderr));
+    let scan_stdout = String::from_utf8_lossy(&scan.stdout);
+    assert!(scan_stdout.contains("Critical modules: 2"), "stdout: {scan_stdout}");
+    assert!(scan_stdout.contains("src/payments"), "stdout: {scan_stdout}");
+    assert!(scan_stdout.contains("src/auth"), "stdout: {scan_stdout}");
+    assert!(scan_stdout.contains("0/2"), "stdout: {scan_stdout}");
+
+    let map = Command::new(fogline_bin())
+        .arg("map")
+        .arg(&repo.path)
+        .args(["--html", "--months", "0", "--out"])
+        .arg(&html_path)
+        .output()
+        .expect("run fogline map --html");
+    assert!(map.status.success(), "{}", String::from_utf8_lossy(&map.stderr));
+
+    let html = fs::read_to_string(&html_path).expect("read map.html");
+    assert!(html.contains("<!doctype html>"));
+    assert!(html.contains("src/payments"));
+    assert!(html.contains("src/auth"));
+    assert!(html.contains("Understanding Coverage"));
+    assert!(html.contains("AI Share"));
+}
+
+#[test]
+fn scoring_five_thousand_modules_completes_well_under_budget() {
+    let config = Policy::from_preset(Preset::Balanced).scoring;
+    let inputs: Vec<ModuleInput> = (0..5_000)
+        .map(|i| ModuleInput {
+            root_path: format!("services/mod-{i}"),
+            line_count: 200,
+            ai_share: 0.25,
+            criticality_inputs: CriticalityInputs {
+                churn: 0.4,
+                incidents: 0.1,
+                fanin: 0.3,
+                override_boost: 0.0,
+            },
+            listed_critical: i % 10 == 0,
+            member_signals: vec![MemberSignals {
+                member_id: format!("dev-{}@example.com", i % 50),
+                signals: vec![
+                    Signal {
+                        kind: SignalKind::AuthoredHuman,
+                        quality: 0.8,
+                        age_days: 5.0,
+                        lines_changed_since: 10,
+                    },
+                    Signal {
+                        kind: SignalKind::ExplainBack,
+                        quality: 0.9,
+                        age_days: 2.0,
+                        lines_changed_since: 0,
+                    },
+                ],
+            }],
+        })
+        .collect();
+
+    let start = Instant::now();
+    let report = evaluate_repo(&inputs, &config);
+    let elapsed = start.elapsed();
+    assert_eq!(report.modules.len(), 5_000);
+    assert!(elapsed.as_secs_f64() < 5.0, "5,000-module scoring took {elapsed:?}");
+}
