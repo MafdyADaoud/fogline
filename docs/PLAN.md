@@ -217,7 +217,7 @@ llm:
   monthly_budget_usd: 50
 
 visibility:
-  individual: private        # private | team | lead | public
+  individual: private        # private | lead | team | public (each includes the one before)
   require_consent: true   # ask new members for consent at onboarding; never widens visibility
 
 selfcheck:
@@ -399,6 +399,8 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
   - Release workflow builds signed binaries for Linux, macOS and Windows
 - [ ] **P1-02** Policy model in `fogline-core`: types, presets, cascade resolver, floors, provenance
   - JSON Schema generated with `schemars` and committed; resolver has unit tests for every rule in "Configuration system"
+  - Resolver rejects out-of-range values (`expert_threshold` and `critical_threshold` in (0, 1], weights ≥ 0, `tau` and `half_life_days` > 0, `min_experts` and `questions` ≥ 1), also published in the schema (#51)
+  - Visibility is a strict ladder `private < lead < team < public`; privacy tests cover every level, consent and role (#51)
 - [ ] **P1-03** `fogline-git`: history walk with `gix`, per-commit file stats, Git AI notes reader, trailer parser
   - Correct attribution on all fixtures; unknown lines stay `unknown`
 - [ ] **P1-04** `fogline-parse`: tree-sitter for Rust, TypeScript/JavaScript, Python, C#, Go, Java; module detection; fan-in from imports

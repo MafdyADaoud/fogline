@@ -227,7 +227,7 @@ llm:
   monthly_budget_usd: 50
 
 visibility:
-  individual: private       # private | team | lead | public
+  individual: private       # private | lead | team | public (each includes the one before)
   require_consent: true   # ask new members for consent at onboarding; never widens visibility
 
 gates:
@@ -276,6 +276,7 @@ Points come only from verified quality signals, with diminishing returns, so the
 
 1. **Private by default.** Individual data is visible to the individual only.
 2. **Consent is personal.** A team can allow wider visibility; it cannot force it on you.
+   Visibility is a ladder, and each step includes the one before: `private` (only you), `lead` (your team lead and org admins), `team` (your whole team, its leads and admins), `public` (everyone in the organisation). Your scores go beyond `private` only if you've consented to at least the team's level.
 3. **Transparent.** Everyone can see the policy, who can see what about them, and its full history.
 4. **No source code stored by default.**
 5. **Never an HR tool by default.** No bulk export of individual scores without visibility rules and consent.

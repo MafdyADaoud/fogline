@@ -13,7 +13,7 @@ use super::types::{GateMode, Policy, PolicyLayer, VisibilityLevel};
 /// Organization-level minimum strictness boundaries that lower layers cannot relax.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct OrgFloor {
-    /// Widest allowed individual visibility (`Private` is strictest, `Public` is widest).
+    /// Widest allowed individual visibility on the ladder `private < lead < team < public`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_individual_visibility: Option<VisibilityLevel>,
     /// When `Some(true)`, lower layers cannot turn off the onboarding consent prompt.
@@ -54,6 +54,18 @@ pub enum PolicyError {
         layer: PolicySource,
         /// Human-readable explanation of the constraint.
         detail: String,
+    },
+    /// A resolved policy value is outside its allowed range.
+    #[error("policy value `{key}` = {value} (set by {layer}) is out of range: must be {expected}")]
+    OutOfRange {
+        /// Dotted policy key (for example `scoring.tau`).
+        key: String,
+        /// The rejected value, as written.
+        value: String,
+        /// The allowed range, in words.
+        expected: String,
+        /// Layer that set the rejected value.
+        layer: PolicySource,
     },
     /// A policy layer specified an unsupported schema version.
     #[error("unsupported policy version {version}; expected 1")]
