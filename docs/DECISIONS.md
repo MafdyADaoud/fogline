@@ -4,6 +4,7 @@ One dated line per technical choice that [`PLAN.md`](PLAN.md) does not specify. 
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-15 | CI runs `cargo audit` directly instead of `rustsec/audit-check` | The action posts a check run, which needs `checks: write`; with `contents: read` every push to `main` failed with "Resource not accessible by integration", and fork PRs can never get that permission |
 | 2026-12-15 | Product name: Fogline | Short, available on crates.io and npm, matches the fog-of-war map |
 | 2026-12-15 | Licence: Apache-2.0 | Patent grant, enterprise-friendly; see ADR 0001 |
 | 2026-12-15 | Workspace lints: `unsafe_code = forbid`, clippy `pedantic` as warnings, CI fails on any warning | Keep the codebase strict from day one |
