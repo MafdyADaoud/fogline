@@ -1,0 +1,403 @@
+//! Repository history walk, per-commit file stats and attribution pipeline using `gix`.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use gix::bstr::ByteSlice;
+use gix::object::tree::diff::{Action, Change};
+use serde::{Deserialize, Serialize};
+
+use crate::error::GitError;
+use crate::notes::{GitAiNoteAdapter, LineAttribution, NoteAdapter};
+use crate::trailers::parse_ai_coauthor;
+
+/// How a commit's AI vs human authorship was determined (in priority order).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttributionSource {
+    /// Line-level attribution from Git AI notes under `refs/notes/ai`.
+    GitAi,
+    /// Line-level attribution from another `NoteAdapter`.
+    NoteAdapter,
+    /// Whole-commit AI attribution from a `Co-authored-by` trailer.
+    Trailer,
+    /// No attribution metadata present; lines stay `unknown`.
+    None,
+}
+
+/// Per-file line statistics and attribution for a single commit (no source code stored).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileStat {
+    /// Repository-relative file path.
+    pub path: String,
+    /// Total added lines in this commit.
+    pub lines_added: u64,
+    /// Total deleted lines in this commit.
+    pub lines_deleted: u64,
+    /// Added lines attributed to AI.
+    pub ai_lines: u64,
+    /// Added lines attributed to a human author.
+    pub human_lines: u64,
+    /// Added lines with unknown authorship.
+    pub unknown_lines: u64,
+}
+
+/// Extracted statistics and authorship attribution for one commit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitStats {
+    /// Commit SHA-1/SHA-256 hex digest.
+    pub sha: String,
+    /// Commit author display name.
+    pub author_name: String,
+    /// Commit author email address.
+    pub author_email: String,
+    /// Commit timestamp in Unix seconds (UTC).
+    pub committed_at: i64,
+    /// Full commit message.
+    pub message: String,
+    /// Per-file stats for this commit.
+    pub files: Vec<FileStat>,
+    /// Total AI-attributed added lines across all files.
+    pub ai_lines: u64,
+    /// Total human-attributed added lines across all files.
+    pub human_lines: u64,
+    /// Total unknown-authorship added lines across all files.
+    pub unknown_lines: u64,
+    /// Winning attribution source for this commit.
+    pub attribution_source: AttributionSource,
+    /// Matched AI agent trailer value when `attribution_source` is [`AttributionSource::Trailer`].
+    pub trailer_agent: Option<String>,
+}
+
+/// Configuration for [`walk_history`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WalkOptions {
+    /// Revision to walk backwards from (defaults to `"HEAD"`).
+    pub rev: String,
+    /// Optional inclusive lower bound on `committed_at` (Unix seconds).
+    pub since_unix_secs: Option<i64>,
+}
+
+impl Default for WalkOptions {
+    fn default() -> Self {
+        Self { rev: "HEAD".to_string(), since_unix_secs: None }
+    }
+}
+
+/// Walk commit history from `options.rev` in `repo_path` and compute per-commit file stats and
+/// AI/human/unknown attribution.
+///
+/// Attribution priority order (per `docs/PLAN.md`):
+/// 1. Git AI notes under `refs/notes/ai` ([`GitAiNoteAdapter`]) -> [`AttributionSource::GitAi`].
+/// 2. Other registered [`NoteAdapter`]s -> [`AttributionSource::NoteAdapter`].
+/// 3. `Co-authored-by` AI trailer -> [`AttributionSource::Trailer`].
+/// 4. Otherwise -> [`AttributionSource::None`] (unknown lines remain `unknown_lines`).
+///
+/// # Errors
+///
+/// Returns [`GitError`] if the repository cannot be opened, `options.rev` cannot be resolved, or
+/// object/tree traversal fails.
+pub fn walk_history(repo_path: &Path, options: &WalkOptions) -> Result<Vec<CommitStats>, GitError> {
+    walk_history_with_adapters(repo_path, options, &[])
+}
+
+/// Walk commit history with additional custom [`NoteAdapter`]s consulted after [`GitAiNoteAdapter`].
+///
+/// # Errors
+///
+/// Returns [`GitError`] if the repository cannot be opened, `options.rev` cannot be resolved, or
+/// object/tree traversal fails.
+pub fn walk_history_with_adapters(
+    repo_path: &Path,
+    options: &WalkOptions,
+    extra_adapters: &[&dyn NoteAdapter],
+) -> Result<Vec<CommitStats>, GitError> {
+    let repo = gix::open(repo_path).map_err(|e| GitError::Open(e.to_string()))?;
+    let tip = repo
+        .rev_parse_single(options.rev.as_str())
+        .map_err(|e| GitError::RevParse { rev: options.rev.clone(), detail: e.to_string() })?;
+    let tip_obj = tip
+        .object()
+        .map_err(|e| GitError::RevParse { rev: options.rev.clone(), detail: e.to_string() })?;
+    let tip_commit = tip_obj
+        .try_into_commit()
+        .map_err(|e| GitError::RevParse { rev: options.rev.clone(), detail: e.to_string() })?;
+
+    let notes_tree = load_notes_tree(&repo, "refs/notes/ai")?;
+
+    let walk =
+        repo.rev_walk([tip_commit.id]).all().map_err(|e| GitError::Traversal(e.to_string()))?;
+
+    let git_ai = GitAiNoteAdapter;
+    let mut commits = Vec::new();
+
+    for entry in walk {
+        let info = entry.map_err(|e| GitError::Traversal(e.to_string()))?;
+        let commit = info.object().map_err(|e| GitError::Traversal(e.to_string()))?;
+
+        let author = commit.author().map_err(|e| GitError::Traversal(e.to_string()))?;
+        let committer = commit.committer().map_err(|e| GitError::Traversal(e.to_string()))?;
+        let committed_at =
+            committer.time().map_err(|e| GitError::Traversal(e.to_string()))?.seconds;
+
+        if let Some(since) = options.since_unix_secs
+            && committed_at < since
+        {
+            continue;
+        }
+
+        let sha = commit.id.to_string();
+        let author_name = author.name.to_str_lossy().into_owned();
+        let author_email = author.email.to_str_lossy().into_owned();
+        let message = commit.message_raw_sloppy().to_str_lossy().into_owned();
+
+        let raw_files = diff_commit_files(&repo, &commit)?;
+        let note_body = notes_tree
+            .as_ref()
+            .and_then(|tree| read_note_for_commit(&repo, tree, &sha).transpose())
+            .transpose()?;
+
+        let (files, attribution_source, trailer_agent) =
+            attribute_files(raw_files, note_body.as_deref(), &message, git_ai, extra_adapters);
+
+        let ai_lines = files.iter().map(|f| f.ai_lines).sum();
+        let human_lines = files.iter().map(|f| f.human_lines).sum();
+        let unknown_lines = files.iter().map(|f| f.unknown_lines).sum();
+
+        commits.push(CommitStats {
+            sha,
+            author_name,
+            author_email,
+            committed_at,
+            message,
+            files,
+            ai_lines,
+            human_lines,
+            unknown_lines,
+            attribution_source,
+            trailer_agent,
+        });
+    }
+
+    Ok(commits)
+}
+
+struct RawFileDiff {
+    path: String,
+    added: u64,
+    deleted: u64,
+}
+
+fn attribute_files(
+    raw_files: Vec<RawFileDiff>,
+    note_body: Option<&str>,
+    message: &str,
+    git_ai: GitAiNoteAdapter,
+    extra_adapters: &[&dyn NoteAdapter],
+) -> (Vec<FileStat>, AttributionSource, Option<String>) {
+    if let Some(body) = note_body {
+        if let Some(map) = git_ai.parse(body) {
+            let stats = apply_note_map(raw_files, &map);
+            return (stats, AttributionSource::GitAi, None);
+        }
+        for adapter in extra_adapters {
+            if let Some(map) = adapter.parse(body) {
+                let stats = apply_note_map(raw_files, &map);
+                return (stats, AttributionSource::NoteAdapter, None);
+            }
+        }
+    }
+
+    if let Some(agent) = parse_ai_coauthor(message) {
+        let stats = raw_files
+            .into_iter()
+            .map(|f| FileStat {
+                path: f.path,
+                lines_added: f.added,
+                lines_deleted: f.deleted,
+                ai_lines: f.added,
+                human_lines: 0,
+                unknown_lines: 0,
+            })
+            .collect();
+        return (stats, AttributionSource::Trailer, Some(agent));
+    }
+
+    let stats = raw_files
+        .into_iter()
+        .map(|f| FileStat {
+            path: f.path,
+            lines_added: f.added,
+            lines_deleted: f.deleted,
+            ai_lines: 0,
+            human_lines: 0,
+            unknown_lines: f.added,
+        })
+        .collect();
+    (stats, AttributionSource::None, None)
+}
+
+fn apply_note_map(
+    raw_files: Vec<RawFileDiff>,
+    map: &BTreeMap<String, LineAttribution>,
+) -> Vec<FileStat> {
+    raw_files
+        .into_iter()
+        .map(|f| {
+            let (ai, human) = map.get(&f.path).map_or((0, 0), |a| (a.ai_lines, a.human_lines));
+            let ai_clamped = ai.min(f.added);
+            let human_clamped = human.min(f.added.saturating_sub(ai_clamped));
+            let unknown = f.added.saturating_sub(ai_clamped + human_clamped);
+            FileStat {
+                path: f.path,
+                lines_added: f.added,
+                lines_deleted: f.deleted,
+                ai_lines: ai_clamped,
+                human_lines: human_clamped,
+                unknown_lines: unknown,
+            }
+        })
+        .collect()
+}
+
+fn load_notes_tree<'repo>(
+    repo: &'repo gix::Repository,
+    ref_name: &str,
+) -> Result<Option<gix::Tree<'repo>>, GitError> {
+    let Some(mut reference) =
+        repo.try_find_reference(ref_name).map_err(|e| GitError::Traversal(e.to_string()))?
+    else {
+        return Ok(None);
+    };
+    let tree = reference.peel_to_tree().map_err(|e| GitError::Traversal(e.to_string()))?;
+    Ok(Some(tree))
+}
+
+fn read_note_for_commit(
+    repo: &gix::Repository,
+    notes_tree: &gix::Tree<'_>,
+    sha: &str,
+) -> Result<Option<String>, GitError> {
+    let fanout =
+        if sha.len() > 2 { format!("{}/{}", &sha[..2], &sha[2..]) } else { sha.to_string() };
+    for candidate in [sha, fanout.as_str()] {
+        if let Some(entry) = notes_tree
+            .lookup_entry_by_path(candidate)
+            .map_err(|e| GitError::Traversal(e.to_string()))?
+        {
+            let obj = repo
+                .find_object(entry.object_id())
+                .map_err(|e| GitError::Traversal(e.to_string()))?;
+            if let Ok(blob) = obj.try_into_blob() {
+                return Ok(Some(blob.data.to_str_lossy().into_owned()));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn diff_commit_files(
+    repo: &gix::Repository,
+    commit: &gix::Commit<'_>,
+) -> Result<Vec<RawFileDiff>, GitError> {
+    let commit_tree = commit.tree().map_err(|e| GitError::Traversal(e.to_string()))?;
+    let parent_tree = match commit.parent_ids().next() {
+        Some(parent_id) => {
+            let parent_obj =
+                repo.find_object(parent_id).map_err(|e| GitError::Traversal(e.to_string()))?;
+            let parent_commit =
+                parent_obj.try_into_commit().map_err(|e| GitError::Traversal(e.to_string()))?;
+            parent_commit.tree().map_err(|e| GitError::Traversal(e.to_string()))?
+        }
+        None => repo.empty_tree(),
+    };
+
+    let mut diffs = Vec::new();
+    let mut changes = parent_tree.changes().map_err(|e| GitError::Traversal(e.to_string()))?;
+    changes
+        .for_each_to_obtain_tree(&commit_tree, |change| {
+            match change {
+                Change::Addition { entry_mode, id, location, .. } => {
+                    if entry_mode.is_blob() {
+                        let bytes = read_blob_bytes(repo, id.detach())?;
+                        let added = count_text_lines(&bytes);
+                        diffs.push(RawFileDiff {
+                            path: location.to_str_lossy().into_owned(),
+                            added,
+                            deleted: 0,
+                        });
+                    }
+                }
+                Change::Deletion { entry_mode, id, location, .. } => {
+                    if entry_mode.is_blob() {
+                        let bytes = read_blob_bytes(repo, id.detach())?;
+                        let deleted = count_text_lines(&bytes);
+                        diffs.push(RawFileDiff {
+                            path: location.to_str_lossy().into_owned(),
+                            added: 0,
+                            deleted,
+                        });
+                    }
+                }
+                Change::Modification { entry_mode, previous_id, id, location, .. } => {
+                    if entry_mode.is_blob() {
+                        let old_bytes = read_blob_bytes(repo, previous_id.detach())?;
+                        let new_bytes = read_blob_bytes(repo, id.detach())?;
+                        let (added, deleted) = diff_blob_lines(&old_bytes, &new_bytes);
+                        diffs.push(RawFileDiff {
+                            path: location.to_str_lossy().into_owned(),
+                            added,
+                            deleted,
+                        });
+                    }
+                }
+                Change::Rewrite { entry_mode, source_id, id, location, .. } => {
+                    if entry_mode.is_blob() {
+                        let old_bytes = read_blob_bytes(repo, source_id.detach())?;
+                        let new_bytes = read_blob_bytes(repo, id.detach())?;
+                        let (added, deleted) = diff_blob_lines(&old_bytes, &new_bytes);
+                        diffs.push(RawFileDiff {
+                            path: location.to_str_lossy().into_owned(),
+                            added,
+                            deleted,
+                        });
+                    }
+                }
+            }
+            Ok::<_, GitError>(Action::Continue(()))
+        })
+        .map_err(|e| GitError::Traversal(e.to_string()))?;
+
+    diffs.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(diffs)
+}
+
+fn read_blob_bytes(repo: &gix::Repository, id: gix::ObjectId) -> Result<Vec<u8>, GitError> {
+    let obj = repo.find_object(id).map_err(|e| GitError::Traversal(e.to_string()))?;
+    let blob = obj.try_into_blob().map_err(|e| GitError::Traversal(e.to_string()))?;
+    Ok(blob.data.clone())
+}
+
+fn is_binary(bytes: &[u8]) -> bool {
+    let prefix = bytes.get(..8192).unwrap_or(bytes);
+    prefix.contains(&0)
+}
+
+fn count_text_lines(bytes: &[u8]) -> u64 {
+    if bytes.is_empty() || is_binary(bytes) {
+        return 0;
+    }
+    #[allow(clippy::naive_bytecount)]
+    let newlines = bytes.iter().filter(|&&b| b == b'\n').count() as u64;
+    if bytes.last() == Some(&b'\n') { newlines } else { newlines + 1 }
+}
+
+fn diff_blob_lines(old: &[u8], new: &[u8]) -> (u64, u64) {
+    if is_binary(old) || is_binary(new) {
+        return (0, 0);
+    }
+    let input = gix::diff::blob::InternedInput::new(old, new);
+    let diff =
+        gix::diff::blob::diff_with_slider_heuristics(gix::diff::blob::Algorithm::Histogram, &input);
+    (u64::from(diff.count_additions()), u64::from(diff.count_removals()))
+}

@@ -1,10 +1,17 @@
 //! Integration tests verifying that every repository fixture in `fixtures/`
 //! materializes cleanly via `git fast-import` and matches its expected shape.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use fogline_git::{
+    AttributionSource, LineAttribution, NoteAdapter, WalkOptions, walk_history,
+    walk_history_with_adapters,
+};
+use serde_json::Value;
 
 struct TempRepo {
     path: PathBuf,
@@ -150,4 +157,139 @@ fn multi_language_fixture_has_all_six_languages() {
     ] {
         assert!(repo.path.join(path).is_file(), "missing {path}");
     }
+}
+
+fn load_expected(name: &str) -> Value {
+    let raw =
+        fs::read_to_string(fixture_dir(name).join("expected.json")).expect("read expected.json");
+    serde_json::from_str(&raw).expect("parse expected.json")
+}
+
+fn parse_expected_source(label: &str) -> AttributionSource {
+    match label {
+        "git_ai" => AttributionSource::GitAi,
+        "trailer" => AttributionSource::Trailer,
+        "none" => AttributionSource::None,
+        other => panic!("unexpected attribution_source {other}"),
+    }
+}
+
+#[test]
+fn walk_history_matches_git_ai_notes_expected_json() {
+    let repo = materialize_fixture("git-ai-notes");
+    let expected = load_expected("git-ai-notes");
+
+    let mut commits = walk_history(&repo.path, &WalkOptions::default()).expect("walk git-ai-notes");
+    commits.reverse(); // chronological order matching expected.json
+
+    let exp_commits = expected["commits"].as_array().expect("expected commits array");
+    assert_eq!(commits.len(), exp_commits.len());
+
+    for (actual, exp) in commits.iter().zip(exp_commits) {
+        assert_eq!(
+            actual.attribution_source,
+            parse_expected_source(exp["attribution_source"].as_str().expect("source"))
+        );
+        assert_eq!(actual.ai_lines, exp["ai_lines"].as_u64().expect("ai_lines"));
+        assert_eq!(actual.human_lines, exp["human_lines"].as_u64().expect("human_lines"));
+        assert_eq!(actual.unknown_lines, exp["unknown_lines"].as_u64().expect("unknown_lines"));
+    }
+
+    assert_eq!(
+        commits.iter().map(|c| c.ai_lines).sum::<u64>(),
+        expected["totals"]["ai_lines"].as_u64().expect("total ai")
+    );
+    assert_eq!(
+        commits.iter().map(|c| c.human_lines).sum::<u64>(),
+        expected["totals"]["human_lines"].as_u64().expect("total human")
+    );
+    assert_eq!(
+        commits.iter().map(|c| c.unknown_lines).sum::<u64>(),
+        expected["totals"]["unknown_lines"].as_u64().expect("total unknown")
+    );
+}
+
+#[test]
+fn walk_history_matches_ai_trailers_expected_json() {
+    let repo = materialize_fixture("ai-trailers");
+    let expected = load_expected("ai-trailers");
+
+    let mut commits = walk_history(&repo.path, &WalkOptions::default()).expect("walk ai-trailers");
+    commits.reverse();
+
+    let exp_commits = expected["commits"].as_array().expect("expected commits array");
+    assert_eq!(commits.len(), exp_commits.len());
+
+    for (actual, exp) in commits.iter().zip(exp_commits) {
+        assert_eq!(
+            actual.attribution_source,
+            parse_expected_source(exp["attribution_source"].as_str().expect("source"))
+        );
+        assert_eq!(actual.trailer_agent.as_deref(), exp["trailer_agent"].as_str());
+        assert_eq!(actual.ai_lines, exp["ai_lines"].as_u64().expect("ai_lines"));
+        assert_eq!(actual.human_lines, exp["human_lines"].as_u64().expect("human_lines"));
+        assert_eq!(actual.unknown_lines, exp["unknown_lines"].as_u64().expect("unknown_lines"));
+    }
+}
+
+#[test]
+fn walk_history_keeps_unattributed_commits_as_unknown_on_other_fixtures() {
+    for (name, expected_len) in [("single-expert-critical", 4), ("multi-language", 2)] {
+        let repo = materialize_fixture(name);
+        let commits = walk_history(&repo.path, &WalkOptions::default()).expect("walk fixture");
+        assert_eq!(commits.len(), expected_len);
+        for c in &commits {
+            assert_eq!(c.attribution_source, AttributionSource::None);
+            assert_eq!(c.ai_lines, 0);
+            assert_eq!(c.human_lines, 0);
+            let total_added: u64 = c.files.iter().map(|f| f.lines_added).sum();
+            assert!(total_added > 0);
+            assert_eq!(c.unknown_lines, total_added);
+        }
+    }
+
+    // Verify `since_unix_secs` filtering works on `single-expert-critical`.
+    let repo = materialize_fixture("single-expert-critical");
+    let recent = walk_history(
+        &repo.path,
+        &WalkOptions { rev: "main".to_string(), since_unix_secs: Some(1_765_172_800) },
+    )
+    .expect("walk since timestamp");
+    assert_eq!(recent.len(), 2);
+}
+
+struct CustomNoteAdapter;
+
+impl NoteAdapter for CustomNoteAdapter {
+    fn name(&self) -> &'static str {
+        "custom_ai"
+    }
+
+    fn parse(&self, note_body: &str) -> Option<BTreeMap<String, LineAttribution>> {
+        let rest = note_body.strip_prefix("CUSTOM_AI:")?;
+        let (path, count_str) = rest.trim().split_once('=')?;
+        let ai_lines: u64 = count_str.parse().ok()?;
+        Some(BTreeMap::from([(path.to_string(), LineAttribution { ai_lines, human_lines: 0 })]))
+    }
+}
+
+#[test]
+fn custom_note_adapter_attributes_when_git_ai_note_does_not_match() {
+    let repo = TempRepo::new("custom-adapter");
+    run_git(&repo.path, &["init", "-b", "main"]);
+    run_git(&repo.path, &["config", "user.name", "Alice"]);
+    run_git(&repo.path, &["config", "user.email", "alice@example.com"]);
+    fs::write(repo.path.join("app.rs"), "fn a() {}\nfn b() {}\nfn c() {}\n").expect("write file");
+    run_git(&repo.path, &["add", "app.rs"]);
+    run_git(&repo.path, &["commit", "-m", "feat: custom note"]);
+    run_git(&repo.path, &["notes", "--ref=ai", "add", "-m", "CUSTOM_AI:app.rs=2", "HEAD"]);
+
+    let commits =
+        walk_history_with_adapters(&repo.path, &WalkOptions::default(), &[&CustomNoteAdapter])
+            .expect("walk with custom adapter");
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0].attribution_source, AttributionSource::NoteAdapter);
+    assert_eq!(commits[0].ai_lines, 2);
+    assert_eq!(commits[0].human_lines, 0);
+    assert_eq!(commits[0].unknown_lines, 1);
 }
