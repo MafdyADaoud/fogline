@@ -19,13 +19,24 @@ pub enum MemberRole {
 }
 
 impl MemberRole {
-    /// Stable lowercase representation stored in SQLite.
+    /// Stable lowercase representation stored in `SQLite`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Member => "member",
             Self::Lead => "lead",
             Self::Admin => "admin",
+        }
+    }
+
+    /// Parse the stored lowercase representation.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "member" => Some(Self::Member),
+            "lead" => Some(Self::Lead),
+            "admin" => Some(Self::Admin),
+            _ => None,
         }
     }
 
@@ -203,33 +214,32 @@ pub struct VisibleScore {
     pub signal_count: u32,
 }
 
+/// Decide whether `viewer` may see another member's individual score.
+///
+/// Consent is personal and always required: a policy can allow wider visibility but can never
+/// show a member's score more widely than that member has opted into. Leads see only members of
+/// their own team; admins see across teams, still only with consent.
 pub(crate) fn can_view_member_score(
     viewer: &ViewerContext,
     target_member_id: &str,
     target_consent: MemberConsent,
     visibility: VisibilityLevel,
-    require_consent: bool,
 ) -> bool {
     if viewer.member_id == target_member_id {
         return true;
     }
+    let in_team = viewer.team_member_ids.contains(target_member_id);
+    let consented = target_consent.max_visibility >= visibility;
 
-    match visibility {
+    let allowed_by_policy = match visibility {
         VisibilityLevel::Private => false,
-        VisibilityLevel::Team => {
-            let in_team = viewer.team_member_ids.contains(target_member_id);
-            let consented =
-                !require_consent || target_consent.max_visibility >= VisibilityLevel::Team;
-            in_team && consented
-        }
-        VisibilityLevel::Lead => {
-            let is_lead = viewer.role.is_lead_or_admin();
-            let consented =
-                !require_consent || target_consent.max_visibility >= VisibilityLevel::Lead;
-            is_lead && consented
-        }
-        VisibilityLevel::Public => {
-            !require_consent || target_consent.max_visibility >= VisibilityLevel::Public
-        }
-    }
+        VisibilityLevel::Team => in_team,
+        VisibilityLevel::Lead => match viewer.role {
+            MemberRole::Admin => true,
+            MemberRole::Lead => in_team,
+            MemberRole::Member => false,
+        },
+        VisibilityLevel::Public => true,
+    };
+    allowed_by_policy && consented
 }

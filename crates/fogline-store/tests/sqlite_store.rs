@@ -1,4 +1,4 @@
-//! Integration tests for `fogline-store` SQLite migrations, scan idempotency, and privacy rules.
+//! Integration tests for `fogline-store` `SQLite` migrations, scan idempotency, and privacy rules.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -211,17 +211,15 @@ async fn visible_scores_enforces_private_by_default_and_consent() {
 
     // 1. Private mode: even a Lead only sees their own score, despite Bob's consent.
     let private_scores = store
-        .visible_scores(&alice_lead, &scope, VisibilityLevel::Private, true)
+        .visible_scores(&alice_lead, &scope, VisibilityLevel::Private)
         .await
         .expect("private query");
     assert_eq!(private_scores.len(), 1);
     assert_eq!(private_scores[0].member_id, alice_id);
 
-    // 2. Team mode with require_consent: sees self (Alice) + consenting teammate (Bob), NOT Carol.
-    let team_scores = store
-        .visible_scores(&alice_lead, &scope, VisibilityLevel::Team, true)
-        .await
-        .expect("team query");
+    // 2. Team mode (consent always required): sees self (Alice) + consenting teammate (Bob), NOT Carol.
+    let team_scores =
+        store.visible_scores(&alice_lead, &scope, VisibilityLevel::Team).await.expect("team query");
     let team_members: Vec<&str> = team_scores.iter().map(|s| s.member_id.as_str()).collect();
     assert_eq!(team_members, vec![alice_id.as_str(), bob_id.as_str()]);
 
@@ -232,7 +230,7 @@ async fn visible_scores_enforces_private_by_default_and_consent() {
         team_member_ids: BTreeSet::from([alice_id.clone(), bob_id.clone(), carol_id.clone()]),
     };
     let carol_in_lead_mode = store
-        .visible_scores(&carol_member, &scope, VisibilityLevel::Lead, true)
+        .visible_scores(&carol_member, &scope, VisibilityLevel::Lead)
         .await
         .expect("lead mode as member");
     assert_eq!(carol_in_lead_mode.len(), 1);
@@ -240,17 +238,86 @@ async fn visible_scores_enforces_private_by_default_and_consent() {
 
     // 4. Lead mode as Lead Alice: sees self + Bob (consented), NOT Carol (no consent).
     let lead_scores = store
-        .visible_scores(&alice_lead, &scope, VisibilityLevel::Lead, true)
+        .visible_scores(&alice_lead, &scope, VisibilityLevel::Lead)
         .await
         .expect("lead query as lead");
     let lead_members: Vec<&str> = lead_scores.iter().map(|s| s.member_id.as_str()).collect();
     assert_eq!(lead_members, vec![alice_id.as_str(), bob_id.as_str()]);
 
-    // 5. Public mode with require_consent=true: neither Bob nor Carol opted into share_publicly.
+    // 5. Public mode: neither Bob nor Carol opted into share_publicly.
     let public_scores = store
-        .visible_scores(&carol_member, &scope, VisibilityLevel::Public, true)
+        .visible_scores(&carol_member, &scope, VisibilityLevel::Public)
         .await
         .expect("public query with consent");
     assert_eq!(public_scores.len(), 1);
     assert_eq!(public_scores[0].member_id, carol_id);
+}
+
+#[tokio::test]
+async fn leads_only_see_their_own_team_and_admins_still_need_consent() {
+    let store = SqliteStore::open_in_memory().await.expect("open in-memory db");
+    let (repo_id, alice_id, bob_id, mod_id) = seed_scan(&store, 1).await;
+    let scope = ScoreScope::Module { repo_id, module_id: mod_id };
+
+    // Dave leads a different team: Bob consented to leads, but Bob is not in Dave's team.
+    let dave_other_team_lead = ViewerContext {
+        member_id: "dave".to_string(),
+        role: MemberRole::Lead,
+        team_member_ids: BTreeSet::from(["dave".to_string()]),
+    };
+    let seen = store
+        .visible_scores(&dave_other_team_lead, &scope, VisibilityLevel::Lead)
+        .await
+        .expect("lead query");
+    assert!(seen.is_empty(), "a lead must not see members of other teams");
+
+    // An admin sees across teams, but only members who consented (Bob yes, Alice no).
+    let admin = ViewerContext {
+        member_id: "erin".to_string(),
+        role: MemberRole::Admin,
+        team_member_ids: BTreeSet::new(),
+    };
+    let seen = store.visible_scores(&admin, &scope, VisibilityLevel::Lead).await.expect("admin");
+    let ids: Vec<&str> = seen.iter().map(|s| s.member_id.as_str()).collect();
+    assert_eq!(ids, vec![bob_id.as_str()], "admin sees consenting members only");
+    assert!(!ids.contains(&alice_id.as_str()));
+}
+
+#[tokio::test]
+async fn rescans_never_reset_consent_or_role() {
+    let store = SqliteStore::open_in_memory().await.expect("open in-memory db");
+    let id = store
+        .upsert_member(&sample_member(
+            "fay",
+            "fay@example.com",
+            MemberRole::Member,
+            MemberConsent::default(),
+        ))
+        .await
+        .expect("create fay");
+    store
+        .set_member_consent(
+            &id,
+            MemberConsent { max_visibility: VisibilityLevel::Team, leaderboards_opt_in: true },
+        )
+        .await
+        .expect("fay opts in");
+    store.set_member_role(&id, MemberRole::Lead).await.expect("admin promotes fay");
+
+    // A later scan re-discovers Fay from git history with default consent and role.
+    let again = store
+        .upsert_member(&sample_member(
+            "fay",
+            "fay@example.com",
+            MemberRole::Member,
+            MemberConsent::default(),
+        ))
+        .await
+        .expect("rescan fay");
+    assert_eq!(again, id);
+
+    let member = store.get_member(&id).await.expect("load fay").expect("fay exists");
+    assert_eq!(member.consent.max_visibility, VisibilityLevel::Team, "opt-in survives the rescan");
+    assert!(member.consent.leaderboards_opt_in);
+    assert_eq!(member.role, MemberRole::Lead, "role survives the rescan");
 }

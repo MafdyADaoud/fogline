@@ -1,4 +1,4 @@
-//! Local SQLite store backed by `sqlx` with embedded migrations and idempotent upserts.
+//! Local `SQLite` store backed by `sqlx` with embedded migrations and idempotent upserts.
 
 use std::path::Path;
 
@@ -8,18 +8,18 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 
 use crate::error::StoreError;
 use crate::models::{
-    CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord, ModuleRecord, RepoRecord,
-    ScoreScope, SignalRecord, ViewerContext, VisibleScore, can_view_member_score,
+    CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord, MemberRole, ModuleRecord,
+    RepoRecord, ScoreScope, SignalRecord, ViewerContext, VisibleScore, can_view_member_score,
 };
 
-/// Local SQLite persistence handle for Fogline CLI and CI-only scans.
+/// Local `SQLite` persistence handle for Fogline CLI and CI-only scans.
 #[derive(Debug, Clone)]
 pub struct SqliteStore {
     pool: SqlitePool,
 }
 
 impl SqliteStore {
-    /// Open or create a SQLite database from a connection URL (for example `"sqlite://fogline.db"`
+    /// Open or create a `SQLite` database from a connection URL (for example `"sqlite://fogline.db"`
     /// or `"sqlite::memory:"`) and run embedded migrations.
     ///
     /// # Errors
@@ -33,7 +33,7 @@ impl SqliteStore {
         Ok(Self { pool })
     }
 
-    /// Open an isolated in-memory SQLite database with migrations applied (useful for tests).
+    /// Open an isolated in-memory `SQLite` database with migrations applied (useful for tests).
     ///
     /// # Errors
     ///
@@ -45,7 +45,7 @@ impl SqliteStore {
         Ok(Self { pool })
     }
 
-    /// Open or create a file-backed SQLite database at `path` and run embedded migrations.
+    /// Open or create a file-backed `SQLite` database at `path` and run embedded migrations.
     ///
     /// # Errors
     ///
@@ -85,9 +85,13 @@ impl SqliteStore {
 
     /// Insert or update a member by `email`, returning their canonical stored ID.
     ///
+    /// `consent` and `role` are written only when the member is first created. Re-scans must never
+    /// reset a member's opt-ins or an admin's role assignment; change those with
+    /// [`Self::set_member_consent`] and [`Self::set_member_role`].
+    ///
     /// # Errors
     ///
-    /// Returns [`StoreError`] if serialization or the SQLite query fails.
+    /// Returns [`StoreError`] if serialization or the `SQLite` query fails.
     pub async fn upsert_member(&self, member: &MemberRecord) -> Result<String, StoreError> {
         let consent_json = serde_json::to_string(&member.consent)?;
         let row = sqlx::query(
@@ -96,9 +100,7 @@ impl SqliteStore {
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(email) DO UPDATE SET
                  display_name = excluded.display_name,
-                 role = excluded.role,
                  identities_json = excluded.identities_json,
-                 consent_json = excluded.consent_json,
                  timezone = excluded.timezone,
                  working_week_json = excluded.working_week_json
              RETURNING id",
@@ -120,7 +122,7 @@ impl SqliteStore {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError`] if integer conversion or the SQLite query fails.
+    /// Returns [`StoreError`] if integer conversion or the `SQLite` query fails.
     pub async fn upsert_module(&self, module: &ModuleRecord) -> Result<String, StoreError> {
         let line_count = i64::try_from(module.line_count).unwrap_or(i64::MAX);
         let fan_in = i64::from(module.fan_in);
@@ -237,8 +239,91 @@ impl SqliteStore {
         Ok(())
     }
 
-    /// Return comprehension scores in `scope` that `viewer` is permitted to see under
-    /// `visibility` and per-member `consent`.
+    /// Load a member by ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if the query fails or stored values cannot be parsed.
+    pub async fn get_member(&self, member_id: &str) -> Result<Option<MemberRecord>, StoreError> {
+        let Some(row) = sqlx::query(
+            "SELECT id, display_name, role, email, identities_json, consent_json, timezone,
+                    working_week_json
+             FROM members WHERE id = ?",
+        )
+        .bind(member_id)
+        .fetch_optional(&self.pool)
+        .await?
+        else {
+            return Ok(None);
+        };
+        let role_str: String = row.try_get("role")?;
+        let role = MemberRole::parse(&role_str)
+            .ok_or(StoreError::InvalidValue { field: "role", value: role_str })?;
+        let consent_json: String = row.try_get("consent_json")?;
+        Ok(Some(MemberRecord {
+            id: row.try_get("id")?,
+            display_name: row.try_get("display_name")?,
+            role,
+            email: row.try_get("email")?,
+            identities_json: row.try_get("identities_json")?,
+            consent: serde_json::from_str(&consent_json)?,
+            timezone: row.try_get("timezone")?,
+            working_week_json: row.try_get("working_week_json")?,
+        }))
+    }
+
+    /// Set a member's own visibility consent. Only the member themself should call this.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if serialization or the `SQLite` query fails, or the member is unknown.
+    pub async fn set_member_consent(
+        &self,
+        member_id: &str,
+        consent: MemberConsent,
+    ) -> Result<(), StoreError> {
+        let consent_json = serde_json::to_string(&consent)?;
+        let result = sqlx::query("UPDATE members SET consent_json = ? WHERE id = ?")
+            .bind(consent_json)
+            .bind(member_id)
+            .execute(&self.pool)
+            .await?;
+        if result.rows_affected() == 0 {
+            return Err(StoreError::InvalidValue {
+                field: "member_id",
+                value: member_id.to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Set a member's role (an admin action).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if the `SQLite` query fails or the member is unknown.
+    pub async fn set_member_role(
+        &self,
+        member_id: &str,
+        role: MemberRole,
+    ) -> Result<(), StoreError> {
+        let result = sqlx::query("UPDATE members SET role = ? WHERE id = ?")
+            .bind(role.as_str())
+            .bind(member_id)
+            .execute(&self.pool)
+            .await?;
+        if result.rows_affected() == 0 {
+            return Err(StoreError::InvalidValue {
+                field: "member_id",
+                value: member_id.to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Return comprehension scores in `scope` that `viewer` is permitted to see under the
+    /// policy's `visibility` level. Each member's own consent is always required on top of the
+    /// policy; there is no way to bypass it.
     ///
     /// This is the single query-layer gate for individual score visibility (`AGENTS.md` /
     /// `docs/PLAN.md`): under default [`VisibilityLevel::Private`], only `viewer.member_id`'s
@@ -246,13 +331,12 @@ impl SqliteStore {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError`] if querying SQLite or parsing stored consent JSON fails.
+    /// Returns [`StoreError`] if querying `SQLite` or parsing stored consent JSON fails.
     pub async fn visible_scores(
         &self,
         viewer: &ViewerContext,
         scope: &ScoreScope,
         visibility: VisibilityLevel,
-        require_consent: bool,
     ) -> Result<Vec<VisibleScore>, StoreError> {
         let rows = match scope {
             ScoreScope::Repo(repo_id) => {
@@ -290,7 +374,7 @@ impl SqliteStore {
             let consent_json: String = row.try_get("consent_json")?;
             let consent: MemberConsent = serde_json::from_str(&consent_json)?;
 
-            if !can_view_member_score(viewer, &member_id, consent, visibility, require_consent) {
+            if !can_view_member_score(viewer, &member_id, consent, visibility) {
                 continue;
             }
 
