@@ -211,6 +211,15 @@ fn ratio_u64(num: u64, den: u64) -> f64 {
     if den == 0 { 0.0 } else { (num as f64 / den as f64).clamp(0.0, 1.0) }
 }
 
+/// Lines one commit touched in one module, split by attribution.
+#[derive(Default)]
+struct LineDelta {
+    ai: u64,
+    human: u64,
+    unknown: u64,
+    churn: u64,
+}
+
 struct PendingSignal {
     member_email: String,
     module_idx: usize,
@@ -289,23 +298,24 @@ fn collect_commit_signals(
     let mut pending_signals = Vec::new();
 
     for commit in commits.iter().rev() {
-        let mut commit_module_delta: BTreeMap<usize, (u64, u64, u64)> = BTreeMap::new();
+        let mut commit_module_delta: BTreeMap<usize, LineDelta> = BTreeMap::new();
         for file in &commit.files {
             let Some(idx) = resolve_module_idx(&file.path, file_to_module, root_prefixes) else {
                 continue;
             };
             let entry = commit_module_delta.entry(idx).or_default();
-            entry.0 += file.ai_lines;
-            entry.1 += file.human_lines;
-            entry.2 += file.lines_added + file.lines_deleted;
+            entry.ai += file.ai_lines;
+            entry.human += file.human_lines;
+            entry.unknown += file.unknown_lines;
+            entry.churn += file.lines_added + file.lines_deleted;
         }
 
         #[allow(clippy::cast_precision_loss)]
         let age_days =
             ((now_secs.saturating_sub(commit.committed_at)).max(0) as f64) / SECONDS_PER_DAY;
 
-        for (idx, (ai, human, delta)) in commit_module_delta {
-            running_churn[idx] += delta;
+        for (idx, LineDelta { ai, human, unknown, churn }) in commit_module_delta {
+            running_churn[idx] += churn;
             let lines_changed_since = accum[idx].total_churn.saturating_sub(running_churn[idx]);
             let mod_size = modules[idx].line_count.max(1);
 
@@ -323,6 +333,21 @@ fn collect_commit_signals(
                     lines_changed_since,
                     human,
                     "human",
+                );
+            }
+            if unknown > 0 {
+                push_signal(
+                    &mut per_module_member_signals[idx],
+                    &mut pending_signals,
+                    commit,
+                    idx,
+                    &modules[idx].root_path,
+                    SignalKind::AuthoredUnknown,
+                    ratio_u64(unknown, mod_size),
+                    age_days,
+                    lines_changed_since,
+                    unknown,
+                    "unknown",
                 );
             }
             if ai > 0 {

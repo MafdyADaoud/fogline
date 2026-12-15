@@ -1,5 +1,6 @@
 //! Integration tests for `fogline` CLI (`scan`, `map --html`, `policy validate|explain`, `demo`).
 
+use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -165,7 +166,9 @@ fn scan_reports_ai_share_and_is_idempotent_across_reruns() {
         let store = SqliteStore::open_path(&db_path).await.expect("open db");
         assert_eq!(store.count_rows("repos").await.expect("repos"), 1);
         assert_eq!(store.count_rows("commits").await.expect("commits"), 3);
-        assert_eq!(store.count_rows("signals").await.expect("signals"), 3);
+        // Bob's human lines, two AI commits and Alice's unattributed commit
+        // (`authored_unknown`, issue #65).
+        assert_eq!(store.count_rows("signals").await.expect("signals"), 4);
     });
 
     let trailers_repo = materialize_fixture("ai-trailers");
@@ -179,6 +182,61 @@ fn scan_reports_ai_share_and_is_idempotent_across_reruns() {
     let trailers_stdout = String::from_utf8_lossy(&trailers_out.stdout);
     assert!(trailers_stdout.contains("AI: 15, Human: 0, Unknown: 4"), "stdout: {trailers_stdout}");
     assert!(trailers_stdout.contains("AI share: 78.9%"), "stdout: {trailers_stdout}");
+}
+
+#[test]
+fn hand_written_history_without_attribution_still_earns_credit() {
+    // A repository with no Git AI notes and no AI trailers: every line is unknown.
+    // Before issue #65 this produced no signals and every member scored 0.
+    let repo = TempDir::new("hand-written");
+    run_git(&repo.path, &["init", "-q", "-b", "main"]);
+    fs::create_dir_all(repo.path.join("src/billing")).expect("mkdir");
+    for (i, (name, email)) in
+        [("Ana", "ana@example.com"), ("Ben", "ben@example.com")].iter().cycle().take(6).enumerate()
+    {
+        let mut body = String::new();
+        for line in 0..=i {
+            let _ = writeln!(body, "pub fn f{line}() -> u32 {{ {line} }}");
+        }
+        fs::write(repo.path.join("src/billing/lib.rs"), body).expect("write file");
+        run_git(&repo.path, &["add", "-A"]);
+        let msg = format!("change {i}");
+        run_git(
+            &repo.path,
+            &[
+                "-c",
+                &format!("user.name={name}"),
+                "-c",
+                &format!("user.email={email}"),
+                "commit",
+                "-q",
+                "-m",
+                &msg,
+            ],
+        );
+    }
+
+    let db_dir = TempDir::new("hand-written-db");
+    let db_path = db_dir.path.join("fogline.db");
+    let out = Command::new(fogline_bin())
+        .arg("scan")
+        .arg(&repo.path)
+        .args(["--months", "0", "--db"])
+        .arg(&db_path)
+        .output()
+        .expect("run fogline scan");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("Human: 0, Unknown: 6"), "stdout: {stdout}");
+    assert!(stdout.contains("AI share: 0.0%"), "stdout: {stdout}");
+
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+    rt.block_on(async {
+        let store = SqliteStore::open_path(&db_path).await.expect("open db");
+        // One `authored_unknown` signal per commit, and a score row for both authors.
+        assert_eq!(store.count_rows("signals").await.expect("signals"), 6);
+        assert_eq!(store.count_rows("comprehension_scores").await.expect("scores"), 2);
+    });
 }
 
 #[test]

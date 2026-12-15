@@ -11,6 +11,7 @@ fn arb_signal_kind() -> impl Strategy<Value = SignalKind> {
     prop_oneof![
         Just(SignalKind::IncidentFix),
         Just(SignalKind::AuthoredHuman),
+        Just(SignalKind::AuthoredUnknown),
         Just(SignalKind::ExplainBack),
         Just(SignalKind::ReviewSubstantive),
         Just(SignalKind::EditedAiCode),
