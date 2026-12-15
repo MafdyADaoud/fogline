@@ -1,0 +1,52 @@
+commit refs/heads/main
+mark :1
+author Alice <alice@example.com> 1765000000 +0000
+committer Alice <alice@example.com> 1765000000 +0000
+data 30
+feat: initialize config parser
+M 100644 inline src/config.rs
+data 68
+pub struct Config {
+    pub retries: u32,
+    pub timeout_ms: u64,
+}
+
+commit refs/heads/main
+mark :2
+author Bob <bob@example.com> 1765086400 +0000
+committer Bob <bob@example.com> 1765086400 +0000
+data 70
+feat: add retry policy
+
+Co-authored-by: Claude <noreply@anthropic.com>
+from :1
+M 100644 inline src/retry.rs
+data 172
+pub fn backoff_ms(attempt: u32) -> u64 {
+    let exp = attempt.min(6);
+    100 * (1_u64 << exp)
+}
+
+pub fn should_retry(attempt: u32, max: u32) -> bool {
+    attempt < max
+}
+
+commit refs/heads/main
+mark :3
+author Carol <carol@example.com> 1765172800 +0000
+committer Carol <carol@example.com> 1765172800 +0000
+data 78
+feat: add metrics counter
+
+Co-authored-by: GitHub Copilot <copilot@github.com>
+from :2
+M 100644 inline src/metrics.rs
+data 107
+pub struct Counter {
+    pub value: u64,
+}
+
+impl Counter {
+    pub fn inc(&mut self) { self.value += 1; }
+}
+
