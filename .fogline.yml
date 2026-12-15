@@ -12,7 +12,7 @@ llm:
 
 visibility:
   individual: private
-  require_consent: true
+  require_consent: true   # ask new members for consent at onboarding; never widens visibility
 
 selfcheck:
   questions: 3

@@ -29,8 +29,9 @@ fn standard_working_week() -> Vec<Weekday> {
 impl Policy {
     /// Construct the full starting [`Policy`] for a built-in [`Preset`].
     ///
-    /// Privacy defaults (`visibility.individual = private`, `visibility.require_consent = true`,
-    /// `data.store_snippets = false`) hold across all presets.
+    /// Privacy defaults (`visibility.individual = private`, `visibility.require_consent = true`
+    /// so new members are asked for consent during onboarding, `data.store_snippets = false`)
+    /// hold across all presets.
     #[must_use]
     pub fn from_preset(preset: Preset) -> Self {
         let mut base = Self {
