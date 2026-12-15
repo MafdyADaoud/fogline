@@ -70,6 +70,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2
-      - uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+      # Run cargo-audit directly. rustsec/audit-check posts a check run, which needs
+      # `checks: write`: refused on pushes to main under `contents: read`, and never
+      # available to pull requests from forks. Exit code alone fails the job on vulnerabilities.
+      - name: cargo audit
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
