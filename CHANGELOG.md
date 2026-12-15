@@ -10,7 +10,7 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 - `fogline-core`: signal kinds with default weights, the Balanced scoring policy, time and change decay, saturating score, Understanding Coverage and comprehension debt, with property tests.
 - `fogline-core::score`: completed formulas 1–6 (`is_expert`, `count_experts`, `criticality`, `is_critical`, `member_score`, `evaluate_module`, `evaluate_repo`), `proptest` property suite, and golden fixture snapshot tests.
 - `fogline-core::policy`: typed policy model (`Policy`, `PolicyLayer`), `startup`/`balanced`/`regulated` presets, cascade resolver (`preset -> org -> team -> repo -> path`), `_add` list append and map key-by-key merge semantics, `OrgFloor` enforcement, per-key provenance, and committed `schemas/fogline-policy.schema.json`.
-- `fogline` CLI skeleton with `demo` (working) and planned `scan`, `map`, `brief`, `check`, `policy`, `mcp` and `hook` commands.
+- `fogline` CLI skeleton with `demo` and placeholders for the planned `brief`, `check`, `mcp` and `hook` commands.
 - Project plan (`docs/PLAN.md`), agent rules (`AGENTS.md`), CI, issue forms and dev container.
 - `fixtures/`: four deterministic `git fast-import` sample repositories with `expected.json` known answers (`git-ai-notes`, `ai-trailers`, `single-expert-critical`, `multi-language`).
 - `fogline-git`: `gix` history walk, per-commit file line diffs, `refs/notes/ai` Git AI `authorship/3.0.0` note reader + pluggable `NoteAdapter`, and `Co-authored-by` AI trailer parser.
@@ -22,3 +22,4 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 - Release workflow: third-party actions pinned to commit SHAs (#61), static musl Linux binaries for x86_64 and Arm64, a CycloneDX SBOM per release, and 0.x tags published as pre-releases.
 - `authored_unknown` signal (weight 0.5): lines with no attribution data now earn credit, so repositories without Git AI notes or AI trailers no longer score every member 0 (#65).
 - `visibility.require_consent` now means "ask new members for consent during onboarding". It never widens visibility: each member's own consent is always required (#57).
+- `fogline --help` lists only the commands that work today (`scan`, `map`, `policy`, `demo`); planned commands are hidden but still explain which roadmap task brings them. `fogline scan` ends with a hint to run `fogline map`.

@@ -53,25 +53,29 @@ enum Command {
         #[arg(long, default_value_t = 12)]
         months: u32,
     },
-    /// Write a 2-minute brief for a module or path.
+    /// Write a 2-minute brief for a module or path (planned, P2-03).
+    #[command(hide = true)]
     Brief {
         /// Module or path to brief.
         path: String,
     },
-    /// Run the self-check for the current branch's changes.
+    /// Run the self-check for the current branch's changes (planned, P2-04).
+    #[command(hide = true)]
     Check,
-    /// Validate, explain or simulate the team policy in `.fogline.yml`.
+    /// Validate or explain the team policy in `.fogline.yml`.
     Policy {
         #[command(subcommand)]
         action: PolicyAction,
     },
-    /// Start the MCP server so AI agents can ask who understands what.
+    /// Start the MCP server so AI agents can ask who understands what (planned, P3-06).
+    #[command(hide = true)]
     Mcp {
         /// Serve over Streamable HTTP instead of stdio.
         #[arg(long)]
         http: bool,
     },
-    /// Install or run AI-agent hooks (claude-code, cursor, copilot, codex).
+    /// Install or run AI-agent hooks: claude-code, cursor, copilot, codex (planned, P4-01).
+    #[command(hide = true)]
     Hook {
         /// Agent name.
         agent: String,
@@ -79,7 +83,7 @@ enum Command {
         #[arg(long, default_value = "install")]
         event: String,
     },
-    /// Show how the scoring model behaves on a few example signals (works today).
+    /// Show how the scoring model behaves on a few example signals.
     Demo,
 }
 
@@ -100,7 +104,8 @@ enum PolicyAction {
         #[arg(long, default_value = ".fogline.yml")]
         file: PathBuf,
     },
-    /// Show which past pull requests this policy would have gated.
+    /// Show which past pull requests this policy would have gated (planned, P2-05).
+    #[command(hide = true)]
     Simulate {
         /// Days of history to replay.
         #[arg(long, default_value_t = 30)]
@@ -118,6 +123,10 @@ fn main() -> ExitCode {
             match scan::run_scan_pipeline(&path, months, db.as_deref(), !no_store) {
                 Ok(summary) => {
                     print!("{}", scan::render_terminal_report(&summary));
+                    println!(
+                        "\nNext: run `fogline map {}` to see this as a fog-of-war map.",
+                        shell_arg(&path)
+                    );
                     ExitCode::SUCCESS
                 }
                 Err(err) => {
@@ -165,6 +174,12 @@ fn main() -> ExitCode {
         Command::Mcp { .. } => coming("fogline mcp", "P3-06"),
         Command::Hook { .. } => coming("fogline hook", "P4-01"),
     }
+}
+
+/// Show a path the way a user would type it back, quoting it if it has spaces.
+fn shell_arg(path: &std::path::Path) -> String {
+    let shown = path.display().to_string();
+    if shown.contains(char::is_whitespace) { format!("\"{shown}\"") } else { shown }
 }
 
 fn coming(command: &str, task: &str) -> ExitCode {
