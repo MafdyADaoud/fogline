@@ -114,5 +114,10 @@ pub fn run_explain(file: &Path, target_path: &str) -> Result<()> {
             resolved.source_of(key).map_or_else(|| "default".to_string(), ToString::to_string);
         println!("  {key:<32} = {value:<28} [source: {source}]");
     }
+    println!(
+        "\nNote: visibility.require_consent has no effect yet. It decides whether new members \
+         are asked for consent during onboarding, which arrives in P3-04. Each member's own \
+         consent is always required before their scores are shown."
+    );
     Ok(())
 }
