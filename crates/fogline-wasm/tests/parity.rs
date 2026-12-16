@@ -1,206 +1,15 @@
 //! Native vs WASM JSON-boundary parity tests across all four fixture scenarios.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use fogline_core::{
-    CriticalityInputs, MemberSignals, ModuleInput, Policy, Preset, RepoScoreReport, Signal,
-    SignalKind, evaluate_repo,
-};
+use fogline_core::{ModuleInput, Policy, Preset, RepoScoreReport, evaluate_repo};
 use fogline_wasm::{
     balanced_scoring_config_json, evaluate_module_json, evaluate_repo_json, member_score_json,
     resolve_policy_json,
 };
 use serde_json::Value;
-
-fn sig(kind: SignalKind, quality: f64, age_days: f64, lines_changed_since: u64) -> Signal {
-    Signal { kind, quality, age_days, lines_changed_since }
-}
-
-fn fixture_inputs() -> [(&'static str, Vec<ModuleInput>); 4] {
-    [
-        ("git_ai_notes", git_ai_notes_inputs()),
-        ("ai_trailers", ai_trailers_inputs()),
-        ("single_expert_critical", single_expert_inputs()),
-        ("multi_language", multi_language_inputs()),
-    ]
-}
-
-fn git_ai_notes_inputs() -> Vec<ModuleInput> {
-    vec![
-        ModuleInput {
-            root_path: "src/calc.rs".to_string(),
-            line_count: 12,
-            ai_share: 8.0 / 12.0,
-            criticality_inputs: CriticalityInputs {
-                churn: 0.2,
-                incidents: 0.0,
-                fanin: 0.0,
-                override_boost: 0.0,
-            },
-            listed_critical: false,
-            member_signals: vec![MemberSignals {
-                member_id: "bob@example.com".to_string(),
-                signals: vec![
-                    sig(SignalKind::AuthoredAiAccepted, 1.0, 2.0, 0),
-                    sig(SignalKind::AuthoredHuman, 4.0 / 12.0, 2.0, 0),
-                ],
-            }],
-        },
-        ModuleInput {
-            root_path: "src/fmt.rs".to_string(),
-            line_count: 8,
-            ai_share: 1.0,
-            criticality_inputs: CriticalityInputs {
-                churn: 0.1,
-                incidents: 0.0,
-                fanin: 0.0,
-                override_boost: 0.0,
-            },
-            listed_critical: false,
-            member_signals: vec![MemberSignals {
-                member_id: "carol@example.com".to_string(),
-                signals: vec![sig(SignalKind::AuthoredAiAccepted, 1.0, 1.0, 0)],
-            }],
-        },
-    ]
-}
-
-fn ai_trailers_inputs() -> Vec<ModuleInput> {
-    vec![
-        ModuleInput {
-            root_path: "src/retry.rs".to_string(),
-            line_count: 8,
-            ai_share: 1.0,
-            criticality_inputs: CriticalityInputs::default(),
-            listed_critical: false,
-            member_signals: vec![MemberSignals {
-                member_id: "bob@example.com".to_string(),
-                signals: vec![sig(SignalKind::AuthoredAiAccepted, 1.0, 2.0, 0)],
-            }],
-        },
-        ModuleInput {
-            root_path: "src/metrics.rs".to_string(),
-            line_count: 7,
-            ai_share: 1.0,
-            criticality_inputs: CriticalityInputs::default(),
-            listed_critical: false,
-            member_signals: vec![MemberSignals {
-                member_id: "carol@example.com".to_string(),
-                signals: vec![sig(SignalKind::AuthoredAiAccepted, 1.0, 1.0, 0)],
-            }],
-        },
-    ]
-}
-
-fn single_expert_inputs() -> Vec<ModuleInput> {
-    vec![
-        ModuleInput {
-            root_path: "src/payments".to_string(),
-            line_count: 20,
-            ai_share: 0.0,
-            criticality_inputs: CriticalityInputs {
-                churn: 0.8,
-                incidents: 0.5,
-                fanin: 0.5,
-                override_boost: 0.0,
-            },
-            listed_critical: true,
-            member_signals: vec![MemberSignals {
-                member_id: "alice@example.com".to_string(),
-                signals: vec![
-                    sig(SignalKind::AuthoredHuman, 1.0, 1.0, 0),
-                    sig(SignalKind::AuthoredHuman, 1.0, 2.0, 0),
-                    sig(SignalKind::AuthoredHuman, 1.0, 3.0, 0),
-                ],
-            }],
-        },
-        ModuleInput {
-            root_path: "src/auth".to_string(),
-            line_count: 15,
-            ai_share: 0.0,
-            criticality_inputs: CriticalityInputs {
-                churn: 0.5,
-                incidents: 0.5,
-                fanin: 0.5,
-                override_boost: 0.0,
-            },
-            listed_critical: true,
-            member_signals: vec![
-                MemberSignals {
-                    member_id: "alice@example.com".to_string(),
-                    signals: vec![
-                        sig(SignalKind::AuthoredHuman, 1.0, 2.0, 0),
-                        sig(SignalKind::ReviewSubstantive, 1.0, 1.0, 0),
-                        sig(SignalKind::ExplainBack, 1.0, 1.0, 0),
-                    ],
-                },
-                MemberSignals {
-                    member_id: "bob@example.com".to_string(),
-                    signals: vec![
-                        sig(SignalKind::AuthoredHuman, 1.0, 1.0, 0),
-                        sig(SignalKind::ExplainBack, 1.0, 1.0, 0),
-                    ],
-                },
-            ],
-        },
-        ModuleInput {
-            root_path: "src/app".to_string(),
-            line_count: 10,
-            ai_share: 0.0,
-            criticality_inputs: CriticalityInputs {
-                churn: 0.2,
-                incidents: 0.0,
-                fanin: 0.0,
-                override_boost: 0.0,
-            },
-            listed_critical: false,
-            member_signals: vec![MemberSignals {
-                member_id: "alice@example.com".to_string(),
-                signals: vec![sig(SignalKind::AuthoredHuman, 1.0, 3.0, 0)],
-            }],
-        },
-        ModuleInput {
-            root_path: "src/util".to_string(),
-            line_count: 10,
-            ai_share: 0.0,
-            criticality_inputs: CriticalityInputs::default(),
-            listed_critical: false,
-            member_signals: vec![MemberSignals {
-                member_id: "alice@example.com".to_string(),
-                signals: vec![sig(SignalKind::AuthoredHuman, 1.0, 3.0, 0)],
-            }],
-        },
-    ]
-}
-
-fn multi_language_inputs() -> Vec<ModuleInput> {
-    [
-        "services/billing",
-        "apps/web",
-        "ml/ranker",
-        "cmd/gateway",
-        "services/ledger",
-        "services/notify",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(idx, root)| {
-        let member = if idx < 3 { "alice@example.com" } else { "bob@example.com" };
-        ModuleInput {
-            root_path: root.to_string(),
-            line_count: 20,
-            ai_share: 0.0,
-            criticality_inputs: CriticalityInputs::default(),
-            listed_critical: false,
-            member_signals: vec![MemberSignals {
-                member_id: member.to_string(),
-                signals: vec![sig(SignalKind::AuthoredHuman, 1.0, 1.0, 0)],
-            }],
-        }
-    })
-    .collect()
-}
 
 fn assert_reports_close(actual: &RepoScoreReport, expected: &RepoScoreReport, eps: f64) {
     assert_eq!(actual.modules.len(), expected.modules.len());
@@ -231,22 +40,31 @@ fn assert_reports_close(actual: &RepoScoreReport, expected: &RepoScoreReport, ep
 
 #[test]
 fn wasm_wrapper_matches_native_core_and_golden_fixture_scores() {
-    let golden_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let golden_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("fogline-core")
         .join("tests")
-        .join("golden")
-        .join("fixtures_scores.json");
-    let golden: Value =
-        serde_json::from_str(&fs::read_to_string(golden_path).expect("read golden"))
-            .expect("parse golden");
+        .join("golden");
+    let golden: Value = serde_json::from_str(
+        &fs::read_to_string(golden_dir.join("fixtures_scores.json")).expect("read golden"),
+    )
+    .expect("parse golden");
+    let inputs_by_fixture: BTreeMap<String, Vec<ModuleInput>> = serde_json::from_str(
+        &fs::read_to_string(golden_dir.join("fixtures_inputs.json")).expect("read golden inputs"),
+    )
+    .expect("parse golden inputs");
+    assert!(!inputs_by_fixture.is_empty());
+    let input_keys: BTreeSet<&str> = inputs_by_fixture.keys().map(String::as_str).collect();
+    let golden_keys: BTreeSet<&str> =
+        golden.as_object().expect("golden object").keys().map(String::as_str).collect();
+    assert_eq!(input_keys, golden_keys);
 
     let config = Policy::from_preset(Preset::Balanced).scoring;
     let config_json = balanced_scoring_config_json().expect("balanced config json");
 
-    for (key, inputs) in fixture_inputs() {
-        let native = evaluate_repo(&inputs, &config);
-        let inputs_json = serde_json::to_string(&inputs).expect("serialize inputs");
+    for (key, inputs) in &inputs_by_fixture {
+        let native = evaluate_repo(inputs, &config);
+        let inputs_json = serde_json::to_string(inputs).expect("serialize inputs");
         let wasm_json = evaluate_repo_json(&inputs_json, &config_json).expect("evaluate_repo_json");
         let wasm: RepoScoreReport = serde_json::from_str(&wasm_json).expect("decode wasm report");
 
@@ -261,11 +79,11 @@ fn wasm_wrapper_matches_native_core_and_golden_fixture_scores() {
 
         assert_reports_close(&wasm, &native, 1e-12);
         let expected: RepoScoreReport =
-            serde_json::from_value(golden[key].clone()).expect("decode golden report");
+            serde_json::from_value(golden[key.as_str()].clone()).expect("decode golden report");
         assert_reports_close(&wasm, &expected, 1e-12);
 
         // Verify per-module and per-member entrypoints match too.
-        for input in &inputs {
+        for input in inputs {
             let single_json = evaluate_module_json(
                 &serde_json::to_string(input).expect("serialize module"),
                 &config_json,

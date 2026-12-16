@@ -1,0 +1,407 @@
+{
+  "git_ai_notes": [
+    {
+      "root_path": "src/calc.rs",
+      "line_count": 12,
+      "ai_share": 0.6666666666666666,
+      "criticality_inputs": {
+        "churn": 0.2,
+        "incidents": 0.0,
+        "fanin": 0.0,
+        "override_boost": 0.0
+      },
+      "listed_critical": false,
+      "member_signals": [
+        {
+          "member_id": "bob@example.com",
+          "signals": [
+            {
+              "kind": "authored_ai_accepted",
+              "quality": 1.0,
+              "age_days": 2.0,
+              "lines_changed_since": 0
+            },
+            {
+              "kind": "authored_human",
+              "quality": 0.3333333333333333,
+              "age_days": 2.0,
+              "lines_changed_since": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "root_path": "src/fmt.rs",
+      "line_count": 8,
+      "ai_share": 1.0,
+      "criticality_inputs": {
+        "churn": 0.1,
+        "incidents": 0.0,
+        "fanin": 0.0,
+        "override_boost": 0.0
+      },
+      "listed_critical": false,
+      "member_signals": [
+        {
+          "member_id": "carol@example.com",
+          "signals": [
+            {
+              "kind": "authored_ai_accepted",
+              "quality": 1.0,
+              "age_days": 1.0,
+              "lines_changed_since": 0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "ai_trailers": [
+    {
+      "root_path": "src/retry.rs",
+      "line_count": 8,
+      "ai_share": 1.0,
+      "criticality_inputs": {
+        "churn": 0.0,
+        "incidents": 0.0,
+        "fanin": 0.0,
+        "override_boost": 0.0
+      },
+      "listed_critical": false,
+      "member_signals": [
+        {
+          "member_id": "bob@example.com",
+          "signals": [
+            {
+              "kind": "authored_ai_accepted",
+              "quality": 1.0,
+              "age_days": 2.0,
+              "lines_changed_since": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "root_path": "src/metrics.rs",
+      "line_count": 7,
+      "ai_share": 1.0,
+      "criticality_inputs": {
+        "churn": 0.0,
+        "incidents": 0.0,
+        "fanin": 0.0,
+        "override_boost": 0.0
+      },
+      "listed_critical": false,
+      "member_signals": [
+        {
+          "member_id": "carol@example.com",
+          "signals": [
+            {
+              "kind": "authored_ai_accepted",
+              "quality": 1.0,
+              "age_days": 1.0,
+              "lines_changed_since": 0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "single_expert_critical": [
+    {
+      "root_path": "src/payments",
+      "line_count": 20,
+      "ai_share": 0.0,
+      "criticality_inputs": {
+        "churn": 0.8,
+        "incidents": 0.5,
+        "fanin": 0.5,
+        "override_boost": 0.0
+      },
+      "listed_critical": true,
+      "member_signals": [
+        {
+          "member_id": "alice@example.com",
+          "signals": [
+            {
+              "kind": "authored_human",
+              "quality": 1.0,
+              "age_days": 1.0,
+              "lines_changed_since": 0
+            },
+            {
+              "kind": "authored_human",
+              "quality": 1.0,
+              "age_days": 2.0,
+              "lines_changed_since": 0
+            },
+            {
+              "kind": "authored_human",
+              "quality": 1.0,
+              "age_days": 3.0,
+              "lines_changed_since": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "root_path": "src/auth",
+      "line_count": 15,
+      "ai_share": 0.0,
+      "criticality_inputs": {
+        "churn": 0.5,
+        "incidents": 0.5,
+        "fanin": 0.5,
+        "override_boost": 0.0
+      },
+      "listed_critical": true,
+      "member_signals": [
+        {
+          "member_id": "alice@example.com",
+          "signals": [
+            {
+              "kind": "authored_human",
+              "quality": 1.0,
+              "age_days": 2.0,
+              "lines_changed_since": 0
+            },
+            {
+              "kind": "review_substantive",
+              "quality": 1.0,
+              "age_days": 1.0,
+              "lines_changed_since": 0
+            },
+            {
+              "kind": "explain_back",
+              "quality": 1.0,
+              "age_days": 1.0,
+              "lines_changed_since": 0
+            }
+          ]
+        },
+        {
+          "member_id": "bob@example.com",
+          "signals": [
+            {
+              "kind": "authored_human",
+              "quality": 1.0,
+              "age_days": 1.0,
+              "lines_changed_since": 0
+            },
+            {
+              "kind": "explain_back",
+              "quality": 1.0,
+              "age_days": 1.0,
+              "lines_changed_since": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "root_path": "src/app",
+      "line_count": 10,
+      "ai_share": 0.0,
+      "criticality_inputs": {
+        "churn": 0.2,
+        "incidents": 0.0,
+        "fanin": 0.0,
+        "override_boost": 0.0
+      },
+      "listed_critical": false,
+      "member_signals": [
+        {
+          "member_id": "alice@example.com",
+          "signals": [
+            {
+              "kind": "authored_human",
+              "quality": 1.0,
+              "age_days": 3.0,
+              "lines_changed_since": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "root_path": "src/util",
+      "line_count": 10,
+      "ai_share": 0.0,
+      "criticality_inputs": {
+        "churn": 0.0,
+        "incidents": 0.0,
+        "fanin": 0.0,
+        "override_boost": 0.0
+      },
+      "listed_critical": false,
+      "member_signals": [
+        {
+          "member_id": "alice@example.com",
+          "signals": [
+            {
+              "kind": "authored_human",
+              "quality": 1.0,
+              "age_days": 3.0,
+              "lines_changed_since": 0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "multi_language": [
+    {
+      "root_path": "services/billing",
+      "line_count": 20,
+      "ai_share": 0.0,
+      "criticality_inputs": {
+        "churn": 0.0,
+        "incidents": 0.0,
+        "fanin": 0.0,
+        "override_boost": 0.0
+      },
+      "listed_critical": false,
+      "member_signals": [
+        {
+          "member_id": "alice@example.com",
+          "signals": [
+            {
+              "kind": "authored_human",
+              "quality": 1.0,
+              "age_days": 1.0,
+              "lines_changed_since": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "root_path": "apps/web",
+      "line_count": 20,
+      "ai_share": 0.0,
+      "criticality_inputs": {
+        "churn": 0.0,
+        "incidents": 0.0,
+        "fanin": 0.0,
+        "override_boost": 0.0
+      },
+      "listed_critical": false,
+      "member_signals": [
+        {
+          "member_id": "alice@example.com",
+          "signals": [
+            {
+              "kind": "authored_human",
+              "quality": 1.0,
+              "age_days": 1.0,
+              "lines_changed_since": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "root_path": "ml/ranker",
+      "line_count": 20,
+      "ai_share": 0.0,
+      "criticality_inputs": {
+        "churn": 0.0,
+        "incidents": 0.0,
+        "fanin": 0.0,
+        "override_boost": 0.0
+      },
+      "listed_critical": false,
+      "member_signals": [
+        {
+          "member_id": "alice@example.com",
+          "signals": [
+            {
+              "kind": "authored_human",
+              "quality": 1.0,
+              "age_days": 1.0,
+              "lines_changed_since": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "root_path": "cmd/gateway",
+      "line_count": 20,
+      "ai_share": 0.0,
+      "criticality_inputs": {
+        "churn": 0.0,
+        "incidents": 0.0,
+        "fanin": 0.0,
+        "override_boost": 0.0
+      },
+      "listed_critical": false,
+      "member_signals": [
+        {
+          "member_id": "bob@example.com",
+          "signals": [
+            {
+              "kind": "authored_human",
+              "quality": 1.0,
+              "age_days": 1.0,
+              "lines_changed_since": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "root_path": "services/ledger",
+      "line_count": 20,
+      "ai_share": 0.0,
+      "criticality_inputs": {
+        "churn": 0.0,
+        "incidents": 0.0,
+        "fanin": 0.0,
+        "override_boost": 0.0
+      },
+      "listed_critical": false,
+      "member_signals": [
+        {
+          "member_id": "bob@example.com",
+          "signals": [
+            {
+              "kind": "authored_human",
+              "quality": 1.0,
+              "age_days": 1.0,
+              "lines_changed_since": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "root_path": "services/notify",
+      "line_count": 20,
+      "ai_share": 0.0,
+      "criticality_inputs": {
+        "churn": 0.0,
+        "incidents": 0.0,
+        "fanin": 0.0,
+        "override_boost": 0.0
+      },
+      "listed_critical": false,
+      "member_signals": [
+        {
+          "member_id": "bob@example.com",
+          "signals": [
+            {
+              "kind": "authored_human",
+              "quality": 1.0,
+              "age_days": 1.0,
+              "lines_changed_since": 0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
