@@ -4,6 +4,10 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-16
+
+First public pre-release: the local CLI (`fogline scan`, `fogline map`, `fogline policy`), prebuilt signed binaries on GitHub Releases, and the crates on crates.io.
+
 ### Added
 
 - Cargo workspace with nine crates: `fogline-core`, `fogline-git`, `fogline-parse`, `fogline-llm`, `fogline-platforms`, `fogline-store`, `fogline-mcp`, `fogline` (the CLI, in `crates/fogline-cli`), `fogline-wasm`.
@@ -35,3 +39,6 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 ### Fixed
 
 - Change decay no longer counts a member's own later commits against their earlier evidence, so steady contributors aren't scored below one-commit authors (#75).
+
+[Unreleased]: https://github.com/MafdyADaoud/fogline/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/MafdyADaoud/fogline/releases/tag/v0.1.0
