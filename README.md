@@ -82,7 +82,7 @@ fogline scan        # AI share, critical modules and experts per module
 fogline map         # writes fogline-map.html, the fog-of-war map
 ```
 
-Here is Fogline scanning its own repository:
+Here is Fogline scanning its own full history (`fogline scan --months 0`; without `--months` it reads the last 12 months):
 
 ```text
 Fogline scan report: fogline
