@@ -2,7 +2,7 @@
 
 Fogline is built in public, one task at a time. Each task has acceptance criteria; full details, data model and formulas are in [docs/PLAN.md](docs/PLAN.md).
 
-**Done so far:** the scoring model in `fogline-core` (part of P1-05) and the CLI skeleton with `fogline demo` (part of P1-07).
+**Done so far:** Phase 1 tasks P1-01 to P1-08: the workspace and CI, the policy model, git history and attribution, tree-sitter modules, the scoring engine, the local SQLite store, the `fogline scan`, `map` and `policy` commands, and the WebAssembly build.
 
 Want to pick up a task? Comment on its issue or open a [discussion](https://github.com/MafdyADaoud/fogline/discussions) first so work is not duplicated.
 
@@ -42,7 +42,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
   - Terminal report shows AI share, critical modules, experts per module, coverage
 - [x] **P1-08** `fogline-wasm` build
   - Same scores in native and WASM on all fixtures
-- [ ] **P1-09** Public release: README with a 60-second quickstart, demo GIF, `cargo install`, Homebrew, prebuilt binaries
+- [ ] **P1-09** Public release: README with a 60-second quickstart, demo GIF, `cargo install`, prebuilt binaries (a Homebrew tap follows after the first release)
   - A fresh machine goes from install to report in under 2 minutes
 
 ## Phase 2 · PR loop with design partners (weeks 9–14)
