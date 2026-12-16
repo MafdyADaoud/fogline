@@ -414,7 +414,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
   - Terminal report shows AI share, critical modules, experts per module, coverage
 - [x] **P1-08** `fogline-wasm` build
   - Same scores in native and WASM on all fixtures
-- [ ] **P1-09** Public release: README with a 60-second quickstart, demo GIF, `cargo install`, prebuilt binaries (a Homebrew tap follows after the first release)
+- [x] **P1-09** Public release: README with a 60-second quickstart, demo GIF, `cargo install`, prebuilt binaries (a Homebrew tap follows after the first release)
   - A fresh machine goes from install to report in under 2 minutes
 
 ### Phase 2 · PR loop with design partners (weeks 9–14)
