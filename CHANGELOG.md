@@ -29,6 +29,7 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 - Visibility is now a strict ladder, `private < lead < team < public`. `lead` shows a member's scores to their own team lead(s) and org admins; `team` adds their teammates; org admins can now see `team`-level scores. Members who consented only to `lead` are no longer shown under a `team` policy (#51).
 - `fogline scan` and `fogline map` show each module's best score against the expert threshold (for example `0.39 / 0.60`), without names, and say plainly when there are no verified experts yet (#75).
 - The CLI crate is named `fogline` (folder `crates/fogline-cli`, binary `fogline`), so it installs with `cargo install fogline` (#80).
+- The release workflow tests install-to-report on clean Ubuntu, Arm64 Linux, macOS and Windows runners from the release files before anything is published, and fails if it takes 2 minutes or more (P1-09). After a tag publishes to crates.io, it checks that `cargo install fogline` works (#15).
 - `fogline --help` lists only the commands that work today (`scan`, `map`, `policy`, `demo`); planned commands are hidden but still explain which roadmap task brings them. `fogline scan` ends with a hint to run `fogline map`, and `fogline policy explain` notes that `visibility.require_consent` has no effect until onboarding ships (P3-04).
 
 ### Fixed
