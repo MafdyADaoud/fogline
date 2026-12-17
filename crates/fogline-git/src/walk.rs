@@ -125,6 +125,7 @@ pub fn walk_history_with_adapters(
         .map_err(|e| GitError::RevParse { rev: options.rev.clone(), detail: e.to_string() })?;
 
     let notes_tree = load_notes_tree(&repo, "refs/notes/ai")?;
+    let mailmap = repo.open_mailmap();
 
     let walk =
         repo.rev_walk([tip_commit.id]).all().map_err(|e| GitError::Traversal(e.to_string()))?;
@@ -136,7 +137,8 @@ pub fn walk_history_with_adapters(
         let info = entry.map_err(|e| GitError::Traversal(e.to_string()))?;
         let commit = info.object().map_err(|e| GitError::Traversal(e.to_string()))?;
 
-        let author = commit.author().map_err(|e| GitError::Traversal(e.to_string()))?;
+        let raw_author = commit.author().map_err(|e| GitError::Traversal(e.to_string()))?;
+        let author = mailmap.resolve_cow(raw_author);
         let committer = commit.committer().map_err(|e| GitError::Traversal(e.to_string()))?;
         let committed_at =
             committer.time().map_err(|e| GitError::Traversal(e.to_string()))?.seconds;

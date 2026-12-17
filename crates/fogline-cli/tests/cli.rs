@@ -485,3 +485,136 @@ fn scoring_five_thousand_modules_completes_well_under_budget() {
     assert_eq!(report.modules.len(), 5_000);
     assert!(elapsed.as_secs_f64() < 5.0, "5,000-module scoring took {elapsed:?}");
 }
+
+fn init_two_commit_pay_repo(
+    label: &str,
+    first: (&str, &str),
+    second: (&str, &str),
+    mailmap: Option<&str>,
+) -> TempDir {
+    let dir = TempDir::new(label);
+    run_git(&dir.path, &["init", "-q", "-b", "main"]);
+    if let Some(body) = mailmap {
+        fs::write(dir.path.join(".mailmap"), body).expect("write .mailmap");
+    }
+    fs::create_dir_all(dir.path.join("src/pay")).expect("mkdir");
+    fs::write(
+        dir.path.join("src/pay/mod.rs"),
+        "pub fn a() -> u32 { 1 }\npub fn b() -> u32 { 2 }\npub fn c() -> u32 { 3 }\n",
+    )
+    .expect("write v1");
+    run_git(&dir.path, &["add", "-A"]);
+    run_git(
+        &dir.path,
+        &[
+            "-c",
+            &format!("user.name={}", first.0),
+            "-c",
+            &format!("user.email={}", first.1),
+            "commit",
+            "-q",
+            "-m",
+            "first",
+        ],
+    );
+
+    // Commit 2 modifies lines; without .mailmap it counts as other-author churn fading Commit 1.
+    fs::write(
+        dir.path.join("src/pay/mod.rs"),
+        "pub fn a() -> u32 { 10 }\npub fn b() -> u32 { 20 }\npub fn d() -> u32 { 4 }\n",
+    )
+    .expect("write v2");
+    run_git(&dir.path, &["add", "-A"]);
+    run_git(
+        &dir.path,
+        &[
+            "-c",
+            &format!("user.name={}", second.0),
+            "-c",
+            &format!("user.email={}", second.1),
+            "commit",
+            "-q",
+            "-m",
+            "second",
+        ],
+    );
+    dir
+}
+
+#[test]
+fn mailmap_merges_two_emails_into_one_member_without_fading_evidence() {
+    let aliased = init_two_commit_pay_repo(
+        "mailmap-aliased",
+        ("Alice Work", "alice.work@example.com"),
+        ("Alice Personal", "alice.personal@example.com"),
+        Some(
+            "Alice Canonical <alice@example.com> <alice.work@example.com>\n\
+             Alice Canonical <alice@example.com> Alice Personal <alice.personal@example.com>\n",
+        ),
+    );
+    let canonical = init_two_commit_pay_repo(
+        "mailmap-canonical",
+        ("Alice Canonical", "alice@example.com"),
+        ("Alice Canonical", "alice@example.com"),
+        None,
+    );
+
+    let db_dir_a = TempDir::new("mailmap-db-a");
+    let db_dir_b = TempDir::new("mailmap-db-b");
+    let db_aliased = db_dir_a.path.join("a.db");
+    let db_canonical = db_dir_b.path.join("b.db");
+
+    let scan_a = Command::new(fogline_bin())
+        .arg("scan")
+        .arg(&aliased.path)
+        .args(["--months", "0", "--db"])
+        .arg(&db_aliased)
+        .output()
+        .expect("scan aliased repo");
+    assert!(scan_a.status.success(), "{}", String::from_utf8_lossy(&scan_a.stderr));
+
+    let scan_b = Command::new(fogline_bin())
+        .arg("scan")
+        .arg(&canonical.path)
+        .args(["--months", "0", "--db"])
+        .arg(&db_canonical)
+        .output()
+        .expect("scan canonical repo");
+    assert!(scan_b.status.success(), "{}", String::from_utf8_lossy(&scan_b.stderr));
+
+    let out_a = String::from_utf8_lossy(&scan_a.stdout).into_owned();
+    let out_b = String::from_utf8_lossy(&scan_b.stdout).into_owned();
+    let pay_line_a =
+        out_a.lines().find(|l| l.starts_with("src/pay")).expect("src/pay row in aliased scan");
+    let pay_line_b =
+        out_b.lines().find(|l| l.starts_with("src/pay")).expect("src/pay row in canonical scan");
+    assert_eq!(
+        pay_line_a, pay_line_b,
+        "mapped emails must score identically:\nA:\n{out_a}\nB:\n{out_b}"
+    );
+
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+    rt.block_on(async {
+        let store = SqliteStore::open_path(&db_aliased).await.expect("open aliased db");
+        assert_eq!(store.count_rows("members").await.expect("members"), 1);
+    });
+
+    let html_dir = TempDir::new("mailmap-html");
+    let html_path = html_dir.path.join("map.html");
+    let map_a = Command::new(fogline_bin())
+        .arg("map")
+        .arg(&aliased.path)
+        .args(["--html", "--months", "0", "--out"])
+        .arg(&html_path)
+        .output()
+        .expect("map aliased repo");
+    assert!(map_a.status.success(), "{}", String::from_utf8_lossy(&map_a.stderr));
+    let html = fs::read_to_string(&html_path).expect("read map.html");
+
+    for (label, text) in [("scan stdout", &out_a), ("map html", &html)] {
+        let lower = text.to_lowercase();
+        for needle in ["alice", "alice.work", "alice.personal", "@example.com"] {
+            assert!(!lower.contains(needle), "{label} leaks `{needle}`:\n{text}");
+        }
+    }
+}

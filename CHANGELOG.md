@@ -4,6 +4,10 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+
+- `fogline-git`: resolve commit author names and emails through `.mailmap` (`gix`'s `mailmap` feature), merging aliases so one developer's multiple emails share identity and don't fade their own earlier evidence (#83).
+
 ## [0.1.0] - 2026-12-16
 
 First public pre-release: the local CLI (`fogline scan`, `fogline map`, `fogline policy`), prebuilt signed binaries on GitHub Releases, and the crates on crates.io.

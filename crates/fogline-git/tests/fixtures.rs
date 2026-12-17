@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fogline_git::{
@@ -13,6 +14,8 @@ use fogline_git::{
 };
 use serde_json::Value;
 
+static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+
 struct TempRepo {
     path: PathBuf,
 }
@@ -20,8 +23,9 @@ struct TempRepo {
 impl TempRepo {
     fn new(name: &str) -> Self {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let seq = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir()
-            .join(format!("fogline-fixture-{name}-{}-{nanos}", std::process::id()));
+            .join(format!("fogline-fixture-{name}-{}-{nanos}-{seq}", std::process::id()));
         if dir.exists() {
             let _ = fs::remove_dir_all(&dir);
         }
@@ -326,4 +330,73 @@ fn merge_commits_do_not_double_count_branch_lines() {
 
     let total: u64 = commits.iter().map(|c| c.unknown_lines + c.ai_lines + c.human_lines).sum();
     assert_eq!(total, 2 + 3 + 1, "every added line counted exactly once");
+}
+
+#[test]
+fn mailmap_resolves_author_name_and_email_across_aliases() {
+    let repo = TempRepo::new("mailmap");
+    let p = &repo.path;
+    run_git(p, &["init", "-b", "main", "--quiet"]);
+
+    fs::write(
+        p.join(".mailmap"),
+        "Alice Canonical <alice@example.com> <alice.work@example.com>\n\
+         Alice Canonical <alice@example.com> Alice Personal <alice.personal@example.com>\n",
+    )
+    .expect("write .mailmap");
+    run_git(p, &["add", ".mailmap"]);
+    run_git(
+        p,
+        &[
+            "-c",
+            "user.name=Alice Work",
+            "-c",
+            "user.email=alice.work@example.com",
+            "commit",
+            "--quiet",
+            "-m",
+            "add mailmap",
+        ],
+    );
+
+    fs::write(p.join("lib.rs"), "pub fn one() -> u32 { 1 }\n").expect("write lib.rs");
+    run_git(p, &["add", "lib.rs"]);
+    run_git(
+        p,
+        &[
+            "-c",
+            "user.name=Alice Personal",
+            "-c",
+            "user.email=alice.personal@example.com",
+            "commit",
+            "--quiet",
+            "-m",
+            "add lib under second email",
+        ],
+    );
+
+    fs::write(p.join("bob.rs"), "pub fn two() -> u32 { 2 }\n").expect("write bob.rs");
+    run_git(p, &["add", "bob.rs"]);
+    run_git(
+        p,
+        &[
+            "-c",
+            "user.name=Bob Unmapped",
+            "-c",
+            "user.email=bob@example.com",
+            "commit",
+            "--quiet",
+            "-m",
+            "bob commit",
+        ],
+    );
+
+    let commits = walk_history(p, &WalkOptions::default()).expect("walk history");
+    assert_eq!(commits.len(), 3);
+    assert_eq!(commits[0].author_name, "Bob Unmapped");
+    assert_eq!(commits[0].author_email, "bob@example.com");
+    assert_eq!(commits[1].author_name, "Alice Canonical");
+    assert_eq!(commits[1].author_email, "alice@example.com");
+    assert_eq!(commits[2].author_name, "Alice Canonical");
+    assert_eq!(commits[2].author_email, "alice@example.com");
 }
