@@ -53,6 +53,10 @@ Read more: [Comprehension debt, the hidden cost of AI-generated code](https://ad
 
 Install Fogline, then scan any git repository you have checked out.
 
+<p align="center">
+  <img src="docs/assets/quickstart.gif" alt="Fogline 0.1.0 demo: fogline scan and fogline map" width="100%">
+</p>
+
 **1. Install.** Download the binary for your platform from the [v0.1.0 release](https://github.com/MafdyADaoud/fogline/releases/tag/v0.1.0) and check it:
 
 ```bash
