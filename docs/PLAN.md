@@ -419,7 +419,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
 
 ### Phase 2 · PR loop with design partners (weeks 9–14)
 
-- [ ] **P2-01** `fogline-platforms` trait and GitHub adapter (App mode and Action mode)
+- [x] **P2-01** `fogline-platforms` trait and GitHub adapter (App mode and Action mode)
   - Same features in both modes; Action mode sends no code off the runner
 - [ ] **P2-02** `fogline-llm`: Anthropic and OpenAI-compatible providers, budget guard, cache, prompt files, eval sets
   - Eval sets of at least 30 examples for briefing, questions and grading; CI fails on a drop of more than 5 points

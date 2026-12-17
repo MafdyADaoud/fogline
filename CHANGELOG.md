@@ -7,6 +7,7 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 ### Added
 
 - `fogline-git`: resolve commit author names and emails through `.mailmap` (`gix`'s `mailmap` feature), merging aliases so one developer's multiple emails share identity and don't fade their own earlier evidence (#83).
+- `fogline-platforms`: object-safe `CodePlatform` trait, `HttpTransport` abstraction (`ReqwestTransport`), `GitHubAppAdapter` (App mode), `GitHubActionAdapter` (Action mode with `ActionEgressGuard` and local git/file reads so no code leaves the runner), `verify_webhook_signature`, and `/fogline bypass` command parser (#16).
 
 ## [0.1.0] - 2026-12-16
 
