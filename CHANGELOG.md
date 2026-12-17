@@ -4,6 +4,10 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+
+- `fogline-platforms`: object-safe `CodePlatform` trait, `HttpTransport` abstraction (`ReqwestTransport`), `GitHubAppAdapter` (App mode), `GitHubActionAdapter` (Action mode with `ActionEgressGuard` and local git/file reads so no code leaves the runner), `verify_webhook_signature`, and `/fogline bypass` command parser (#16).
+
 ## [0.1.0] - 2026-12-16
 
 First public pre-release: the local CLI (`fogline scan`, `fogline map`, `fogline policy`), prebuilt signed binaries on GitHub Releases, and the crates on crates.io.
