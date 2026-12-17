@@ -187,6 +187,7 @@ async fn fetch_paginated<T: HttpTransport, Item: for<'de> Deserialize<'de>>(
     initial_url: &str,
     token: &str,
 ) -> Result<Vec<Item>, PlatformError> {
+    let origin = url_origin(initial_url)?;
     let mut items = Vec::new();
     let mut next_url = Some(initial_url.to_string());
     let mut pages = 0_u32;
@@ -199,8 +200,20 @@ async fn fetch_paginated<T: HttpTransport, Item: for<'de> Deserialize<'de>>(
         let mut page_items: Vec<Item> = parse_json(&resp)?;
         items.append(&mut page_items);
         next_url = parse_next_link(resp.header("link"));
+        // The token goes with every page, so only follow `Link` URLs on the API's own origin.
+        if let Some(next) = next_url.as_deref()
+            && url_origin(next)? != origin
+        {
+            return Err(PlatformError::Transport(format!(
+                "pagination link `{next}` leaves the API origin"
+            )));
+        }
     }
     Ok(items)
+}
+
+fn url_origin(raw: &str) -> Result<url::Origin, PlatformError> {
+    Url::parse(raw).map(|u| u.origin()).map_err(|e| PlatformError::Transport(e.to_string()))
 }
 
 pub(crate) fn parse_next_link(header: Option<&str>) -> Option<String> {

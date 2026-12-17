@@ -126,20 +126,23 @@ fn dispatch_mock_request(
                 "filename": "src/payments.rs",
                 "status": "added",
                 "additions": 2,
-                "deletions": 0
+                "deletions": 0,
+                "patch": format!("@@ -0,0 +1,2 @@\n+// {SENTINEL_CODE}\n+pub fn charge() -> u64 {{ 10 }}")
             },
             {
                 "filename": "src/old.rs",
                 "status": "removed",
                 "additions": 0,
-                "deletions": 1
+                "deletions": 1,
+                "patch": "@@ -1 +0,0 @@\n-pub fn legacy() {}"
             },
             {
                 "filename": "src/renamed_lib.rs",
                 "previous_filename": "src/lib.rs",
                 "status": "renamed",
                 "additions": 1,
-                "deletions": 1
+                "deletions": 1,
+                "patch": "@@ -1,4 +1,4 @@\n pub fn keep1() -> u32 { 1 }\n pub fn keep2() -> u32 { 2 }\n pub fn keep3() -> u32 { 3 }\n-pub fn base() -> u32 { 1 }\n+pub fn base() -> u32 { 2 }"
             }
         ]))
     } else if method == HttpMethod::Get && path.starts_with("/repos/acme/app/issues/42/comments") {
@@ -319,6 +322,8 @@ async fn run_parity_suite(
     assert_eq!(files[2].path, "src/renamed_lib.rs");
     assert_eq!(files[2].previous_path.as_deref(), Some("src/lib.rs"));
     assert_eq!(files[2].status, FileChangeStatus::Renamed);
+    assert_eq!(files[0].patch.as_deref(), Some("@@ -1 +0,0 @@\n-pub fn legacy() {}"));
+    assert!(files[2].patch.as_deref().is_some_and(|p| p.ends_with("+pub fn base() -> u32 { 2 }")));
 
     let policy =
         platform.get_file_content(&repo, &pr.head_sha, ".fogline.yml").await.expect("policy file");
@@ -519,4 +524,113 @@ fn webhook_signature_and_bypass_parser_work() {
     assert_eq!(perms.pull_requests, "write");
     assert_eq!(perms.checks, "write");
     assert_eq!(perms.metadata, "read");
+}
+
+#[tokio::test]
+async fn action_mode_reads_files_at_the_requested_ref() {
+    let (dir, event_path, base_sha, head_sha) = setup_pr_workspace();
+    let action = GitHubActionAdapter::with_transport(
+        GitHubActionConfig {
+            token: "action-tok".to_string(),
+            event_path,
+            repository: RepoRef::parse("acme/app").expect("repo"),
+            workspace_dir: dir.path.join("workspace"),
+            api_base_url: "https://api.github.example/api/v3".to_string(),
+        },
+        RecordingGitHubTransport::new(base_sha.clone(), head_sha.clone()),
+    )
+    .expect("construct action adapter");
+    let repo = RepoRef::parse("acme/app").expect("repo");
+
+    // `src/old.rs` exists at the base commit and was deleted at head, like the contents API.
+    let at_base = action.get_file_content(&repo, &base_sha, "src/old.rs").await.expect("base");
+    assert_eq!(at_base.as_deref(), Some("pub fn legacy() {}\n"));
+    let at_head = action.get_file_content(&repo, &head_sha, "src/old.rs").await.expect("head");
+    assert!(at_head.is_none());
+    let lib = action.get_file_content(&repo, &base_sha, "src/lib.rs").await.expect("lib");
+    assert!(lib.is_some_and(|c| c.contains("pub fn base() -> u32 { 1 }")));
+
+    // A directory is not a file; option-looking or unknown refs fail instead of guessing.
+    assert!(matches!(
+        action.get_file_content(&repo, &head_sha, "src").await,
+        Err(PlatformError::InvalidPath(_))
+    ));
+    for bad_ref in ["--output=/tmp/x", "", "HEAD:src", "0000000000000000000000000000000000000000"] {
+        assert!(
+            matches!(
+                action.get_file_content(&repo, bad_ref, "src/payments.rs").await,
+                Err(PlatformError::GitCommand(_))
+            ),
+            "ref `{bad_ref}` must be rejected"
+        );
+    }
+}
+
+#[tokio::test]
+async fn action_mode_rejects_non_sha_event_commits() {
+    let (dir, event_path, base_sha, head_sha) = setup_pr_workspace();
+    let event = json!({
+        "repository": { "full_name": "acme/app" },
+        "pull_request": pull_request_json("--output=/tmp/fogline-pwned", &head_sha)
+    });
+    fs::write(&event_path, event.to_string()).expect("rewrite event.json");
+    let action = GitHubActionAdapter::with_transport(
+        GitHubActionConfig {
+            token: "action-tok".to_string(),
+            event_path,
+            repository: RepoRef::parse("acme/app").expect("repo"),
+            workspace_dir: dir.path.join("workspace"),
+            api_base_url: "https://api.github.example/api/v3".to_string(),
+        },
+        RecordingGitHubTransport::new(base_sha, head_sha),
+    )
+    .expect("construct action adapter");
+    let pr_ref = PullRequestRef { repo: RepoRef::parse("acme/app").expect("repo"), number: 42 };
+    assert!(matches!(action.list_changed_files(&pr_ref).await, Err(PlatformError::GitCommand(_))));
+}
+
+/// Serves one page of comments whose `Link: rel="next"` points at another host.
+struct OffOriginLinkTransport {
+    requests: Arc<Mutex<Vec<String>>>,
+}
+
+impl HttpTransport for OffOriginLinkTransport {
+    fn send(&self, req: HttpRequest) -> TransportFuture<'_> {
+        Box::pin(async move {
+            self.requests.lock().expect("lock").push(req.url.clone());
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![(
+                    "Link".to_string(),
+                    "<https://evil.example.com/steal?page=2>; rel=\"next\"".to_string(),
+                )],
+                body: "[]".to_string(),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn app_mode_does_not_follow_pagination_off_the_api_origin() {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let app = GitHubAppAdapter::with_transport(
+        GitHubAppConfig::new("app-tok"),
+        OffOriginLinkTransport { requests: Arc::clone(&requests) },
+    );
+    let pr_ref = PullRequestRef { repo: RepoRef::parse("acme/app").expect("repo"), number: 42 };
+    assert!(matches!(app.list_comments(&pr_ref).await, Err(PlatformError::Transport(_))));
+    let seen = requests.lock().expect("lock").clone();
+    assert_eq!(seen.len(), 1, "the token must not be sent to the off-origin link: {seen:?}");
+}
+
+#[test]
+fn webhook_signature_rejects_an_empty_secret() {
+    let payload = br#"{"action":"opened"}"#;
+    let mut mac = Hmac::<Sha256>::new_from_slice(b"").expect("hmac key");
+    mac.update(payload);
+    let header = format!("sha256={}", hex::encode(mac.finalize().into_bytes()));
+    assert!(matches!(
+        verify_webhook_signature(b"", payload, &header),
+        Err(PlatformError::WebhookSignature)
+    ));
 }

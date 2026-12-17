@@ -221,51 +221,102 @@ impl<T: HttpTransport> GitHubActionAdapter<T> {
 
     fn local_changed_files(&self, pr: &PullRequestRef) -> Result<Vec<ChangedFile>, PlatformError> {
         let meta = self.read_event_pr(pr)?;
+        validate_commit_sha(&meta.base_sha)?;
+        validate_commit_sha(&meta.head_sha)?;
         let range = format!("{}..{}", meta.base_sha, meta.head_sha);
         let status_bytes = run_git_bytes(
             &self.config.workspace_dir,
-            &["diff", "--name-status", "-M", "-z", &range],
+            &["diff", "--no-ext-diff", "--no-textconv", "--name-status", "-M", "-z", &range],
         )?;
-        let numstat_bytes =
-            run_git_bytes(&self.config.workspace_dir, &["diff", "--numstat", "-M", "-z", &range])?;
+        let numstat_bytes = run_git_bytes(
+            &self.config.workspace_dir,
+            &["diff", "--no-ext-diff", "--no-textconv", "--numstat", "-M", "-z", &range],
+        )?;
 
         let statuses = parse_name_status_z(&status_bytes)?;
         let counts = parse_numstat_z(&numstat_bytes)?;
 
-        Ok(statuses
+        statuses
             .into_iter()
             .map(|entry| {
                 let (additions, deletions) = counts.get(&entry.path).copied().unwrap_or((0, 0));
-                ChangedFile {
+                let patch = self.local_patch(&range, &entry)?;
+                Ok(ChangedFile {
                     path: entry.path,
                     previous_path: entry.previous_path,
                     status: entry.status,
                     additions,
                     deletions,
-                    patch: None,
-                }
+                    patch,
+                })
             })
-            .collect())
+            .collect()
     }
 
+    /// Unified diff hunks for one file, computed on the runner, in the shape GitHub's
+    /// `pulls/{n}/files` `patch` field uses: hunks only (from the first `@@`), no file headers,
+    /// no trailing newline, and `None` when there are no hunks (binary, pure rename, empty file).
+    fn local_patch(
+        &self,
+        range: &str,
+        entry: &NameStatusEntry,
+    ) -> Result<Option<String>, PlatformError> {
+        let mut args = vec![
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "-M",
+            range,
+            "--",
+            entry.path.as_str(),
+        ];
+        if let Some(prev) = entry.previous_path.as_deref() {
+            args.push(prev);
+        }
+        let raw = run_git_bytes(&self.config.workspace_dir, &args)?;
+        let text = String::from_utf8_lossy(&raw);
+        let Some(start) = text
+            .find("\n@@")
+            .map(|i| i + 1)
+            .or_else(|| if text.starts_with("@@") { Some(0) } else { None })
+        else {
+            return Ok(None);
+        };
+        Ok(Some(text[start..].trim_end_matches('\n').to_string()))
+    }
+
+    /// Read `path` at `git_ref` from the runner's local git objects (never from the network).
+    ///
+    /// Honors `git_ref` like App mode does, instead of reading whatever is checked out, and can't
+    /// follow symlinks or `..` out of the repository because it reads git blobs, not files.
     fn local_file_content(
         &self,
         repo: &RepoRef,
+        git_ref: &str,
         path: &str,
     ) -> Result<Option<String>, PlatformError> {
         self.verify_repo(repo)?;
         let rel = validate_rel_path(path)?;
-        let candidate = self.config.workspace_dir.join(&rel);
-        if !candidate.exists() {
-            return Ok(None);
+        validate_git_ref(git_ref)?;
+        let ws = &self.config.workspace_dir;
+        let commit_spec = format!("{git_ref}^{{commit}}");
+        if run_git_bytes(ws, &["rev-parse", "--verify", "--quiet", &commit_spec]).is_err() {
+            return Err(PlatformError::GitCommand(format!(
+                "ref `{git_ref}` is not in the runner's checkout (shallow clone? fetch it first)"
+            )));
         }
-        let root_canon = fs::canonicalize(&self.config.workspace_dir)?;
-        let file_canon = fs::canonicalize(&candidate)?;
-        if !file_canon.starts_with(&root_canon) {
+        let object = format!("{git_ref}:{rel}");
+        let Ok(kind) = run_git_bytes(ws, &["cat-file", "-t", &object]) else {
+            return Ok(None);
+        };
+        if kind.trim_ascii() != b"blob" {
             return Err(PlatformError::InvalidPath(path.to_string()));
         }
-        let content = fs::read_to_string(&file_canon)?;
-        Ok(Some(content))
+        let bytes = run_git_bytes(ws, &["cat-file", "blob", &object])?;
+        let text = String::from_utf8(bytes)
+            .map_err(|e| PlatformError::Serialization(format!("non-UTF-8 file content: {e}")))?;
+        Ok(Some(text))
     }
 }
 
@@ -356,10 +407,10 @@ impl<T: HttpTransport> CodePlatform for GitHubActionAdapter<T> {
     fn get_file_content<'a>(
         &'a self,
         repo: &'a RepoRef,
-        _git_ref: &'a str,
+        git_ref: &'a str,
         path: &'a str,
     ) -> PlatformFuture<'a, Option<String>> {
-        Box::pin(async move { self.local_file_content(repo, path) })
+        Box::pin(async move { self.local_file_content(repo, git_ref, path) })
     }
 }
 
@@ -380,6 +431,29 @@ struct NameStatusEntry {
     status: FileChangeStatus,
     previous_path: Option<String>,
     path: String,
+}
+
+/// Event SHAs go into a `git diff` argument; accept only full hex object IDs so a value can never
+/// be read as an option (`--output=…`) or a revision expression.
+fn validate_commit_sha(sha: &str) -> Result<(), PlatformError> {
+    if matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(())
+    } else {
+        Err(PlatformError::GitCommand(format!("invalid commit SHA in event payload: `{sha}`")))
+    }
+}
+
+/// Refs passed to `git rev-parse`/`cat-file`: no option-looking, empty, or `:`-carrying values.
+fn validate_git_ref(git_ref: &str) -> Result<(), PlatformError> {
+    let bad = git_ref.is_empty()
+        || git_ref.starts_with('-')
+        || git_ref.contains(':')
+        || git_ref.chars().any(|c| c.is_whitespace() || c.is_control());
+    if bad {
+        Err(PlatformError::GitCommand(format!("invalid git ref `{git_ref}`")))
+    } else {
+        Ok(())
+    }
 }
 
 fn run_git_bytes(workspace: &Path, args: &[&str]) -> Result<Vec<u8>, PlatformError> {

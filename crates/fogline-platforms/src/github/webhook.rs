@@ -12,12 +12,17 @@ type HmacSha256 = Hmac<Sha256>;
 /// # Errors
 ///
 /// Returns [`PlatformError::WebhookSignature`] if the header is missing the `sha256=` prefix, has
-/// invalid hex, or fails constant-time HMAC-SHA256 verification.
+/// invalid hex, or fails constant-time HMAC-SHA256 verification, and always when `secret` is
+/// empty.
 pub fn verify_webhook_signature(
     secret: &[u8],
     payload: &[u8],
     signature_header: &str,
 ) -> Result<(), PlatformError> {
+    // An empty secret would make any payload signed with an empty key verify.
+    if secret.is_empty() {
+        return Err(PlatformError::WebhookSignature);
+    }
     let hex_sig =
         signature_header.strip_prefix("sha256=").ok_or(PlatformError::WebhookSignature)?;
     let provided = hex::decode(hex_sig).map_err(|_| PlatformError::WebhookSignature)?;
@@ -25,14 +30,6 @@ pub fn verify_webhook_signature(
     let mut mac =
         HmacSha256::new_from_slice(secret).map_err(|_| PlatformError::WebhookSignature)?;
     mac.update(payload);
-    let expected = mac.finalize().into_bytes();
-
-    if provided.len() != expected.len() {
-        return Err(PlatformError::WebhookSignature);
-    }
-    let mut diff = 0_u8;
-    for (&a, &b) in provided.iter().zip(expected.iter()) {
-        diff |= a ^ b;
-    }
-    if diff == 0 { Ok(()) } else { Err(PlatformError::WebhookSignature) }
+    // `verify_slice` compares in constant time.
+    mac.verify_slice(&provided).map_err(|_| PlatformError::WebhookSignature)
 }
