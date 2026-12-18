@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use fogline_core::Policy;
@@ -12,7 +12,8 @@ use fogline_llm::{LlmCache, LlmProvider, LlmService};
 use fogline_store::{OrgEncryptionKey, SqliteStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::timeout;
 
 use super::service::{
     LoadedSelfCheckPrompt, SelfCheckError, SubmittedSelfCheckResult, load_question_page_data,
@@ -22,6 +23,8 @@ use super::token::LinkSigningKey;
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 128 * 1024;
+/// How long a client may take to send one complete request.
+const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Shared state served by the local loopback self-check server.
 pub struct SelfCheckServerState<L, C> {
@@ -51,18 +54,29 @@ pub async fn serve_self_check<L, C>(
     mut shutdown: oneshot::Receiver<()>,
 ) -> Result<()>
 where
-    L: LlmProvider + 'static,
-    C: LlmCache + 'static,
+    L: LlmProvider + Send + Sync + 'static,
+    C: LlmCache + Send + Sync + 'static,
 {
+    // Each connection runs in its own task with a read deadline, so an idle socket (browsers
+    // open speculative preconnects) can't stall the page the developer is waiting for.
+    let (done_tx, mut done_rx) = mpsc::unbounded_channel::<()>();
     loop {
         tokio::select! {
             _ = &mut shutdown => return Ok(()),
-            accepted = listener.accept() => {
-                let (mut stream, _) = accepted?;
-                let completed = handle_connection(&mut stream, &state).await;
-                if completed && state.shutdown_on_complete {
+            Some(()) = done_rx.recv() => {
+                if state.shutdown_on_complete {
                     return Ok(());
                 }
+            }
+            accepted = listener.accept() => {
+                let (mut stream, _) = accepted?;
+                let state = Arc::clone(&state);
+                let done_tx = done_tx.clone();
+                tokio::spawn(async move {
+                    if handle_connection(&mut stream, &state).await {
+                        let _ = done_tx.send(());
+                    }
+                });
             }
         }
     }
@@ -73,7 +87,7 @@ where
     L: LlmProvider,
     C: LlmCache,
 {
-    let Ok(req) = read_http_request(stream).await else {
+    let Ok(Ok(req)) = timeout(REQUEST_READ_TIMEOUT, read_http_request(stream)).await else {
         let html = render_message_page("en", "Bad Request", "Could not read HTTP request.");
         let _ = write_html_response(stream, 400, "Bad Request", &html).await;
         return false;

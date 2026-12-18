@@ -27,7 +27,7 @@ use tokio::sync::oneshot;
 
 use crate::llm_env::{LazyEnvProvider, validate_provider_base_url};
 use crate::policy_cmd::{load_policy_file, load_repo_policy_or_default};
-use crate::scan::scan_repo_modules;
+use crate::scan::{repo_id_for, scan_repo_modules};
 
 use self::http::{SelfCheckServerState, serve_self_check};
 use self::service::{CreateSelfCheckRequest, create_self_check_session};
@@ -205,8 +205,9 @@ async fn seed_check_entities(
         .filter(|s| !s.is_empty())
         .unwrap_or("repo")
         .to_string();
-    let repo_key = canonical.to_string_lossy().replace('\\', "/");
-    let repo_id = format!("repo:{name}:{:016x}", fnv1a_64(repo_key.as_bytes()));
+    // Same root string `fogline scan` stores, so both commands share one `repos` row.
+    let repo_key = canonical.to_string_lossy().into_owned();
+    let repo_id = repo_id_for(&name, &repo_key);
     let stored_repo_id = store
         .upsert_repo(&RepoRecord {
             id: repo_id,
@@ -355,13 +356,4 @@ fn truncate_utf8(input: &str, max_chars: usize) -> String {
     let mut out = input[..end].to_string();
     out.push_str("\n... (diff truncated)\n");
     out
-}
-
-fn fnv1a_64(bytes: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in bytes {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    hash
 }

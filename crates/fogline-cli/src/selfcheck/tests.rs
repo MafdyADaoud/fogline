@@ -360,8 +360,14 @@ async fn arabic_language_policy_renders_rtl_question_page() {
     let (tx, rx) = oneshot::channel();
     let server = tokio::spawn(serve_self_check(listener, state, rx));
     let path = issued.url.split(&format!("http://{addr}")).nth(1).expect("path");
-    let resp =
-        send_raw_http(addr, &format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n")).await;
+    // An idle connection (like a browser's speculative preconnect) must not stall the page.
+    let _idle = TcpStream::connect(addr).await.expect("idle connect");
+    let resp = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        send_raw_http(addr, &format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n")),
+    )
+    .await
+    .expect("page served while another connection sits idle");
     let _ = tx.send(());
     server.await.expect("join").expect("ok");
 
