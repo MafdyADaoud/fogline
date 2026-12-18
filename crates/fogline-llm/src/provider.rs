@@ -97,7 +97,6 @@ impl<T: HttpTransport> LlmProvider for AnthropicProvider<T> {
             let payload = AnthropicRequest {
                 model: &req.model,
                 max_tokens: req.max_output_tokens,
-                temperature: req.temperature,
                 system: &req.system_prompt,
                 messages: [AnthropicMessage { role: "user", content: &req.user_prompt }],
             };
@@ -119,6 +118,19 @@ impl<T: HttpTransport> LlmProvider for AnthropicProvider<T> {
             ensure_http_ok(&resp)?;
             let parsed: AnthropicResponse = serde_json::from_str(&resp.body)
                 .map_err(|e| LlmError::InvalidJson(e.to_string()))?;
+            match parsed.stop_reason.as_deref() {
+                Some("refusal") => {
+                    return Err(LlmError::InvalidJson(
+                        "Anthropic declined the request (refusal)".into(),
+                    ));
+                }
+                Some("max_tokens") => {
+                    return Err(LlmError::InvalidJson(
+                        "Anthropic response hit max_tokens before finishing the JSON".into(),
+                    ));
+                }
+                _ => {}
+            }
             let text: String = parsed
                 .content
                 .into_iter()
@@ -286,7 +298,8 @@ fn ensure_http_ok(resp: &HttpResponse) -> Result<(), LlmError> {
 struct AnthropicRequest<'a> {
     model: &'a str,
     max_tokens: u32,
-    temperature: f32,
+    // No `temperature`: current Claude models (Opus 5.5, Haiku 5.5, and every model from API
+    // version 2026-10-21) reject sampling parameters with a 400.
     system: &'a str,
     messages: [AnthropicMessage<'a>; 1],
 }
@@ -301,6 +314,8 @@ struct AnthropicMessage<'a> {
 struct AnthropicResponse {
     #[serde(default)]
     model: Option<String>,
+    #[serde(default)]
+    stop_reason: Option<String>,
     #[serde(default)]
     content: Vec<AnthropicContentBlock>,
     #[serde(default)]

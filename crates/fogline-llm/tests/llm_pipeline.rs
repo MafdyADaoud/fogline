@@ -98,7 +98,7 @@ async fn anthropic_provider_sends_expected_headers_and_parses_usage() {
     .to_string();
 
     let transport = MockTransport::new(&json!({
-        "model": "claude-sonnet-4-20250514",
+        "model": "claude-opus-5-5",
         "content": [{"type": "text", "text": payload_json}],
         "usage": {"input_tokens": 250, "output_tokens": 90}
     }));
@@ -125,6 +125,12 @@ async fn anthropic_provider_sends_expected_headers_and_parses_usage() {
     assert_eq!(reqs[0].url, "https://anthropic.example/v1/messages");
     assert!(reqs[0].headers.iter().any(|(k, v)| k == "x-api-key" && v == "sk-ant-test"));
     assert!(reqs[0].headers.iter().any(|(k, v)| k == "anthropic-version" && v == "2023-06-01"));
+    let body: Value = serde_json::from_str(&reqs[0].body).expect("request body is JSON");
+    // `large` resolves to a model that exists, and no sampling parameter is sent: current
+    // Claude models reject `temperature` with a 400.
+    assert_eq!(body["model"], "claude-opus-5-5");
+    assert!(body.get("temperature").is_none(), "temperature must not be sent: {body}");
+    assert_eq!(body["max_tokens"], 16_000);
 
     let usage = service.usage_log();
     assert_eq!(usage.len(), 1);
@@ -163,7 +169,7 @@ async fn openai_compatible_provider_works_for_openai_and_local_ollama() {
     assert_eq!(reqs.len(), 1);
     assert_eq!(reqs[0].url, "http://localhost:11434/v1/chat/completions");
     assert!(!reqs[0].headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("authorization")));
-    assert_eq!(service.budget().spent_usd(), 0.0);
+    assert!(service.budget().spent_usd().abs() < 1e-12, "local models cost nothing");
 
     // Cloud OpenAI rejects empty keys.
     assert!(matches!(OpenAiCompatibleConfig::openai("  "), Err(LlmError::MissingApiKey)));
@@ -187,8 +193,9 @@ async fn budget_guard_falls_back_to_small_tier_and_blocks_when_exhausted() {
         .to_string(),
     );
 
-    // Remaining budget of $0.008 rejects Large (~$0.023 max est) but fits Small (~$0.0063 max est).
-    let service = LlmService::new(balanced_llm_policy(LlmProviderKind::Anthropic, 0.008), provider);
+    // Remaining budget of $0.05 rejects Large (claude-opus-5-5, ~$0.32 worst case at 16,000 output
+    // tokens) but fits Small (claude-haiku-5-5, ~$0.008 worst case).
+    let service = LlmService::new(balanced_llm_policy(LlmProviderKind::Anthropic, 0.05), provider);
     let input = TeachBackInput {
         transcript_summary: "Adjusted session expiration".to_string(),
         diff: "+ if now >= exp { return Err(Expired); }".to_string(),
@@ -198,7 +205,7 @@ async fn budget_guard_falls_back_to_small_tier_and_blocks_when_exhausted() {
     assert_eq!(out.questions.len(), 1);
 
     // After seed spend exhausts budget completely, next uncached call returns BudgetExceeded.
-    service.budget().seed_spent_usd(0.008);
+    service.budget().seed_spent_usd(0.05);
     let err = service
         .teach_back(&TeachBackInput { diff: "+ another change".to_string(), ..input })
         .await
@@ -239,7 +246,7 @@ async fn cache_hits_bypass_provider_and_budget() {
     assert_eq!(log.len(), 2);
     assert!(!log[0].cached);
     assert!(log[1].cached);
-    assert_eq!(log[1].cost_usd, 0.0);
+    assert!(log[1].cost_usd.abs() < 1e-12, "cache hits cost nothing");
 
     // Changing module_hash misses cache and respects budget error.
     let miss = service
@@ -325,4 +332,63 @@ fn all_seven_prompt_files_and_output_schemas_load_cleanly() {
         language: "ar".to_string(),
     });
     assert!(q_prompt.contains("Language: ar"));
+}
+
+#[tokio::test]
+async fn schema_invalid_output_is_not_cached() {
+    let provider = MockProvider::new(
+        LlmProviderKind::Openai,
+        json!({"grade": 1.5, "feedback": "Over 1.0", "missing_points": []}).to_string(),
+    );
+    let service = LlmService::new(balanced_llm_policy(LlmProviderKind::Openai, 5.0), provider);
+    let input = AnswerGradingInput {
+        question: "Q?".to_string(),
+        rubric: "R".to_string(),
+        expected_key_points: vec!["kp".to_string()],
+        answer: "ans".to_string(),
+        language: "en".to_string(),
+    };
+    for _ in 0..2 {
+        let err = service.grade_answer(&input).await.expect_err("invalid grade rejected");
+        assert!(matches!(err, LlmError::SchemaValidation(_)));
+    }
+    assert!(service.cache().is_empty(), "an invalid answer must never be cached");
+    // Both calls reached the model and were paid for; neither was a cache hit.
+    let log = service.usage_log();
+    assert_eq!(log.len(), 2);
+    assert!(log.iter().all(|r| !r.cached && r.cost_usd > 0.0));
+}
+
+#[tokio::test]
+async fn anthropic_refusal_is_an_error_not_empty_text() {
+    let transport = MockTransport::new(&json!({
+        "model": "claude-haiku-5-5",
+        "stop_reason": "refusal",
+        "content": [],
+        "usage": {"input_tokens": 10, "output_tokens": 0}
+    }));
+    let cfg = AnthropicConfig::new("sk-ant-test").expect("api key");
+    let provider = AnthropicProvider::with_transport(cfg, transport);
+    let service = LlmService::new(balanced_llm_policy(LlmProviderKind::Anthropic, 5.0), provider);
+    let err = service
+        .triage(&TriageInput {
+            title: "chore: bump".to_string(),
+            changed_lines: 3,
+            ai_share: 0.0,
+            changed_files: vec!["Cargo.toml".to_string()],
+        })
+        .await
+        .expect_err("refusal must fail");
+    assert!(matches!(err, LlmError::InvalidJson(ref m) if m.contains("refusal")), "{err:?}");
+}
+
+#[test]
+fn pricing_does_not_mistake_gemini_for_a_mini_model() {
+    use fogline_llm::ModelPricing;
+    let pro = ModelPricing::for_model(LlmProviderKind::Gemini, "gemini-2.5-pro");
+    let mini = ModelPricing::for_model(LlmProviderKind::Openai, "gpt-4o-mini");
+    assert!(pro.input_per_million_usd > mini.input_per_million_usd);
+    let haiku = ModelPricing::for_model(LlmProviderKind::Anthropic, "claude-haiku-5-5");
+    assert!((haiku.input_per_million_usd - 0.10).abs() < 1e-12);
+    assert!((haiku.output_per_million_usd - 0.50).abs() < 1e-12);
 }

@@ -15,7 +15,11 @@ use crate::{
     TeachBackOutput, TriageInput, TriageOutput, UsageRecord,
 };
 
-const DEFAULT_MAX_OUTPUT_TOKENS: u32 = 1_500;
+/// Output cap per call. Current Claude models always think, and thinking counts toward
+/// `max_tokens`, so a small cap (it was 1,500) can end the turn before any JSON is written.
+/// 16,000 keeps non-streaming requests under SDK timeouts; the budget guard prices each call
+/// at this worst case before sending it.
+const DEFAULT_MAX_OUTPUT_TOKENS: u32 = 16_000;
 
 /// Entry point executing typed Fogline LLM features with policy model resolution, caching,
 /// budget guards, and JSON schema validation.
@@ -100,10 +104,7 @@ impl<P: LlmProvider, C: LlmCache> LlmService<P, C> {
     /// Returns [`LlmError`] if budget is exhausted, transport fails, or output fails schema checks.
     pub async fn pr_briefing(&self, input: &PrBriefingInput) -> Result<PrBriefingOutput, LlmError> {
         let user_prompt = self.prompts.build_pr_briefing(input);
-        let out: PrBriefingOutput =
-            self.execute(LlmFeature::PrBriefing, input, user_prompt).await?;
-        out.validate()?;
-        Ok(out)
+        self.execute(LlmFeature::PrBriefing, input, user_prompt, PrBriefingOutput::validate).await
     }
 
     /// Generate self-check questions in the configured language.
@@ -116,10 +117,13 @@ impl<P: LlmProvider, C: LlmCache> LlmService<P, C> {
         input: &SelfCheckQuestionsInput,
     ) -> Result<SelfCheckQuestionsOutput, LlmError> {
         let user_prompt = self.prompts.build_selfcheck_questions(input);
-        let out: SelfCheckQuestionsOutput =
-            self.execute(LlmFeature::SelfCheckQuestions, input, user_prompt).await?;
-        out.validate(input.count)?;
-        Ok(out)
+        self.execute(
+            LlmFeature::SelfCheckQuestions,
+            input,
+            user_prompt,
+            |o: &SelfCheckQuestionsOutput| o.validate(input.count),
+        )
+        .await
     }
 
     /// Grade a developer's self-check answer against its rubric.
@@ -132,10 +136,8 @@ impl<P: LlmProvider, C: LlmCache> LlmService<P, C> {
         input: &AnswerGradingInput,
     ) -> Result<AnswerGradingOutput, LlmError> {
         let user_prompt = self.prompts.build_answer_grading(input);
-        let out: AnswerGradingOutput =
-            self.execute(LlmFeature::AnswerGrading, input, user_prompt).await?;
-        out.validate()?;
-        Ok(out)
+        self.execute(LlmFeature::AnswerGrading, input, user_prompt, AnswerGradingOutput::validate)
+            .await
     }
 
     /// Judge the substance quality (`0.0..=1.0`) of pull request review comments.
@@ -148,10 +150,13 @@ impl<P: LlmProvider, C: LlmCache> LlmService<P, C> {
         input: &ReviewSubstanceInput,
     ) -> Result<ReviewSubstanceOutput, LlmError> {
         let user_prompt = self.prompts.build_review_substance(input);
-        let out: ReviewSubstanceOutput =
-            self.execute(LlmFeature::ReviewSubstance, input, user_prompt).await?;
-        out.validate()?;
-        Ok(out)
+        self.execute(
+            LlmFeature::ReviewSubstance,
+            input,
+            user_prompt,
+            ReviewSubstanceOutput::validate,
+        )
+        .await
     }
 
     /// Generate a cached 2-minute onboarding brief for a module (`module_hash` scopes invalidation).
@@ -164,10 +169,7 @@ impl<P: LlmProvider, C: LlmCache> LlmService<P, C> {
         input: &ModuleBriefInput,
     ) -> Result<ModuleBriefOutput, LlmError> {
         let user_prompt = self.prompts.build_module_brief(input);
-        let out: ModuleBriefOutput =
-            self.execute(LlmFeature::ModuleBrief, input, user_prompt).await?;
-        out.validate()?;
-        Ok(out)
+        self.execute(LlmFeature::ModuleBrief, input, user_prompt, ModuleBriefOutput::validate).await
     }
 
     /// Generate an agent-session teach-back walkthrough and 1–2 check questions.
@@ -177,9 +179,7 @@ impl<P: LlmProvider, C: LlmCache> LlmService<P, C> {
     /// Returns [`LlmError`] if budget is exhausted, transport fails, or output fails schema checks.
     pub async fn teach_back(&self, input: &TeachBackInput) -> Result<TeachBackOutput, LlmError> {
         let user_prompt = self.prompts.build_teach_back(input);
-        let out: TeachBackOutput = self.execute(LlmFeature::TeachBack, input, user_prompt).await?;
-        out.validate()?;
-        Ok(out)
+        self.execute(LlmFeature::TeachBack, input, user_prompt, TeachBackOutput::validate).await
     }
 
     /// Triage PR metadata into `skip`, `brief`, or `check`.
@@ -189,16 +189,20 @@ impl<P: LlmProvider, C: LlmCache> LlmService<P, C> {
     /// Returns [`LlmError`] if budget is exhausted, transport fails, or output fails schema checks.
     pub async fn triage(&self, input: &TriageInput) -> Result<TriageOutput, LlmError> {
         let user_prompt = self.prompts.build_triage(input);
-        let out: TriageOutput = self.execute(LlmFeature::Triage, input, user_prompt).await?;
-        out.validate()?;
-        Ok(out)
+        self.execute(LlmFeature::Triage, input, user_prompt, TriageOutput::validate).await
     }
 
+    /// Run `feature`, validate the parsed output with `validate`, and cache it only once valid.
+    ///
+    /// Validation happens here, before the cache write, so a schema-invalid answer is never
+    /// cached: otherwise every later call with the same input would be served the same invalid
+    /// JSON from the cache and fail without ever asking the model again.
     async fn execute<I: Serialize, O: for<'de> serde::Deserialize<'de>>(
         &self,
         feature: LlmFeature,
         input: &I,
         user_prompt: String,
+        validate: impl Fn(&O) -> Result<(), LlmError>,
     ) -> Result<O, LlmError> {
         let system_prompt = self.prompts.system_prompt(feature).to_string();
         let primary_model = self.resolve_model(feature);
@@ -211,6 +215,7 @@ impl<P: LlmProvider, C: LlmCache> LlmService<P, C> {
 
         if let Some(cached_json) = self.cache.get(&key)
             && let Ok(parsed) = serde_json::from_str::<O>(&cached_json)
+            && validate(&parsed).is_ok()
         {
             self.budget.record_usage(feature, &primary_model, 0, 0, true);
             return Ok(parsed);
@@ -239,13 +244,16 @@ impl<P: LlmProvider, C: LlmCache> LlmService<P, C> {
         let clean = strip_json_code_fence(&response.text);
         let parsed: O =
             serde_json::from_str(clean).map_err(|e| LlmError::InvalidJson(e.to_string()))?;
+        let validation = validate(&parsed);
         let in_tok = if response.input_tokens == 0 { est_input } else { response.input_tokens };
         let out_tok = if response.output_tokens == 0 {
             estimate_tokens(clean)
         } else {
             response.output_tokens
         };
+        // The call was paid for whether or not its output is valid, so record usage first.
         self.budget.record_usage(feature, &response.model, in_tok, out_tok, false);
+        validation?;
 
         if selected_model == primary_model {
             self.cache.put(key, clean.to_string());
@@ -270,12 +278,13 @@ fn expand_tier_alias(
 
 const fn default_model_for_tier(provider: LlmProviderKind, tier: ModelTier) -> &'static str {
     match (provider, tier) {
-        (LlmProviderKind::Anthropic, ModelTier::Small) => "claude-3-5-haiku-latest",
-        (LlmProviderKind::Anthropic, ModelTier::Large) => "claude-sonnet-4-20250514",
+        // Claude Haiku 3.5 and Claude Sonnet 4 are retired (Feb and Jun 2026); calls to them fail.
+        (LlmProviderKind::Anthropic, ModelTier::Small) => "claude-haiku-5-5",
+        (LlmProviderKind::Anthropic, ModelTier::Large) => "claude-opus-5-5",
         (LlmProviderKind::Openai | LlmProviderKind::AzureOpenai, ModelTier::Small) => "gpt-4o-mini",
         (LlmProviderKind::Openai | LlmProviderKind::AzureOpenai, ModelTier::Large) => "gpt-4o",
-        (LlmProviderKind::Bedrock, ModelTier::Small) => "anthropic.claude-3-5-haiku-20241022-v1:0",
-        (LlmProviderKind::Bedrock, ModelTier::Large) => "anthropic.claude-sonnet-4-20250514-v1:0",
+        (LlmProviderKind::Bedrock, ModelTier::Small) => "anthropic.claude-haiku-5-5",
+        (LlmProviderKind::Bedrock, ModelTier::Large) => "anthropic.claude-opus-5-5",
         (LlmProviderKind::Gemini, ModelTier::Small) => "gemini-2.5-flash",
         (LlmProviderKind::Gemini, ModelTier::Large) => "gemini-2.5-pro",
         (LlmProviderKind::Ollama, ModelTier::Small) => "qwen2.5-coder:7b",

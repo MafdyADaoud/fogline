@@ -36,7 +36,21 @@ impl ModelPricing {
         {
             return Self { input_per_million_usd: 0.0, output_per_million_usd: 0.0 };
         }
-        if lower.contains("haiku") || lower.contains("mini") || lower.contains("small") {
+        // Current Anthropic list prices (USD per 1M tokens, Haiku 5.5 up to 100K-token prompts).
+        if lower.contains("claude-haiku-5-5") {
+            return Self { input_per_million_usd: 0.10, output_per_million_usd: 0.50 };
+        }
+        if lower.contains("claude-sonnet-5") {
+            return Self { input_per_million_usd: 2.00, output_per_million_usd: 10.00 };
+        }
+        if lower.contains("claude-opus-5-5") {
+            return Self { input_per_million_usd: 4.00, output_per_million_usd: 20.00 };
+        }
+        // `gemini` contains `mini`, so test the cheap-tier markers on whole name parts only.
+        let small = lower.contains("haiku")
+            || lower.split(['-', '.', ':', '/']).any(|part| part == "mini" || part == "small")
+            || lower.contains("flash");
+        if small {
             return Self { input_per_million_usd: 0.80, output_per_million_usd: 4.00 };
         }
         if provider == LlmProviderKind::Openai || lower.contains("gpt") {

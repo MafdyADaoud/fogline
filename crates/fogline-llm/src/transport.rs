@@ -52,7 +52,10 @@ pub struct ReqwestTransport {
 }
 
 impl ReqwestTransport {
-    /// Create a [`ReqwestTransport`] with a 60-second timeout and Fogline user agent.
+    /// Create a [`ReqwestTransport`] with a 10-minute timeout and Fogline user agent.
+    ///
+    /// Non-streaming calls with up to 16,000 output tokens (thinking included) can take minutes;
+    /// 10 minutes matches the Anthropic SDKs' default.
     ///
     /// # Errors
     ///
@@ -60,7 +63,7 @@ impl ReqwestTransport {
     pub fn new() -> Result<Self, LlmError> {
         let client = reqwest::Client::builder()
             .user_agent("fogline-llm/0.1.0")
-            .timeout(Duration::from_secs(60))
+            .timeout(Duration::from_mins(10))
             .build()
             .map_err(|e| LlmError::Transport(e.to_string()))?;
         Ok(Self { client })
