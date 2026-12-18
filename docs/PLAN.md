@@ -421,7 +421,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
 
 - [x] **P2-01** `fogline-platforms` trait and GitHub adapter (App mode and Action mode)
   - Same features in both modes; Action mode sends no code off the runner
-- [x] **P2-02** `fogline-llm`: Anthropic and OpenAI-compatible providers, budget guard, cache, prompt files, eval sets
+- [ ] **P2-02** `fogline-llm`: Anthropic and OpenAI-compatible providers, budget guard, cache, prompt files, eval sets
   - Eval sets of at least 30 examples for briefing, questions and grading; CI fails on a drop of more than 5 points
 - [ ] **P2-03** PR briefing comment, updated in place on each push
   - One comment per PR, never duplicated; skips PRs below the size threshold
