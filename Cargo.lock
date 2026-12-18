@@ -689,6 +689,14 @@ name = "fogline-llm"
 version = "0.1.0"
 dependencies = [
  "fogline-core",
+ "hex",
+ "reqwest",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]

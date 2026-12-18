@@ -8,6 +8,7 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 
 - `fogline-git`: resolve commit author names and emails through `.mailmap` (`gix`'s `mailmap` feature), merging aliases so one developer's multiple emails share identity and don't fade their own earlier evidence (#83).
 - `fogline-platforms`: object-safe `CodePlatform` trait, `HttpTransport` abstraction (`ReqwestTransport`), `GitHubAppAdapter` (App mode), `GitHubActionAdapter` (Action mode with `ActionEgressGuard` and local git/file reads so no code leaves the runner), `verify_webhook_signature`, and `/fogline bypass` command parser (#16).
+- `fogline-llm`: `LlmProvider` trait, `AnthropicProvider` and `OpenAiCompatibleProvider` (OpenAI, Ollama, vLLM), monthly `BudgetGuard` with small-tier fallback, `(feature, content_hash, policy+prompt_hash, model)` cache, 7 embedded prompt templates (`prompts/*.md`) with `<untrusted_data>` delimiter escaping, JSON schema validation, and 3×30 eval suites with a 5-point CI regression gate (#17).
 
 ## [0.1.0] - 2026-12-16
 
