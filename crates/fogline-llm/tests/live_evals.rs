@@ -86,12 +86,11 @@ async fn live_eval_suites_hold_their_baseline() {
     let rebaseline =
         std::env::var("FOGLINE_REBASELINE").is_ok_and(|v| v == "1") || !baseline_path.exists();
     if rebaseline {
-        let round = |x: f64| (x * 100.0).round() / 100.0;
         let recorded = json!({
             "model": LIVE_EVAL_MODEL,
-            "briefing": round(b.score_pct),
-            "questions": round(q.score_pct),
-            "grading": round(g.score_pct),
+            "briefing": round2(b.score_pct),
+            "questions": round2(q.score_pct),
+            "grading": round2(g.score_pct),
             "max_drop_points": MAX_ALLOWED_DROP_POINTS,
         });
         let text = serde_json::to_string_pretty(&recorded).expect("serialize baseline");
@@ -105,9 +104,27 @@ async fn live_eval_suites_hold_their_baseline() {
     assert!((baseline.max_drop_points - MAX_ALLOWED_DROP_POINTS).abs() <= 1e-9);
     let mut drops = Vec::new();
     for (res, base) in [(&b, baseline.briefing), (&q, baseline.questions), (&g, baseline.grading)] {
-        if let Err(e) = check_regression(res.score_pct, base, baseline.max_drop_points) {
+        // Compare at the precision the baseline is stored with: 96.67 recorded against a true
+        // 96.667 would otherwise turn an exact 5-point drop into "more than 5".
+        if let Err(e) = check_regression(round2(res.score_pct), base, baseline.max_drop_points) {
             drops.push(format!("{}: {e}", res.name));
         }
     }
     assert!(drops.is_empty(), "live eval regression:\n{}", drops.join("\n"));
+}
+
+/// Scores are stored in `baseline_live.json` rounded to two decimals.
+fn round2(x: f64) -> f64 {
+    (x * 100.0).round() / 100.0
+}
+
+#[test]
+fn an_exact_five_point_drop_against_a_rounded_baseline_passes() {
+    // 29/30 against a baseline recorded from 29/30 + one more case dropped: 96.67 -> 91.67.
+    let baseline = round2(29.0 / 30.0 * 100.0);
+    let actual = 27.5 / 30.0 * 100.0;
+    assert!(check_regression(round2(actual), baseline, MAX_ALLOWED_DROP_POINTS).is_ok());
+    // A real excess still fails.
+    let worse = 27.0 / 30.0 * 100.0;
+    assert!(check_regression(round2(worse), baseline, MAX_ALLOWED_DROP_POINTS).is_err());
 }
