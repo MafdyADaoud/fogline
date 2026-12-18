@@ -581,6 +581,32 @@ pub struct DataLayer {
     pub store_snippets: Option<bool>,
 }
 
+/// Resolved PR briefing comment configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BriefingPolicy {
+    /// Whether Fogline posts and updates PR briefing comments.
+    pub enabled: bool,
+    /// Minimum total changed lines (`additions + deletions`) required to post a briefing.
+    pub min_changed_lines: u32,
+}
+
+impl Default for BriefingPolicy {
+    fn default() -> Self {
+        Self { enabled: true, min_changed_lines: 50 }
+    }
+}
+
+/// Partial PR briefing configuration layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct BriefingLayer {
+    /// Override whether PR briefing comments are enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Override minimum changed lines required to post a briefing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_changed_lines: Option<u32>,
+}
+
 /// Complete resolved policy produced by cascading preset and layers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Policy {
@@ -596,6 +622,9 @@ pub struct Policy {
     pub llm: LlmPolicy,
     /// Visibility and consent defaults.
     pub visibility: VisibilityPolicy,
+    /// PR briefing comment settings.
+    #[serde(default)]
+    pub briefing: BriefingPolicy,
     /// Self-check configuration.
     pub selfcheck: SelfCheckPolicy,
     /// Path-scoped merge gates.
@@ -631,6 +660,9 @@ pub struct PolicyLayer {
     /// Partial visibility overrides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visibility: Option<VisibilityLayer>,
+    /// Partial PR briefing overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub briefing: Option<BriefingLayer>,
     /// Partial self-check overrides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selfcheck: Option<SelfCheckLayer>,

@@ -122,6 +122,8 @@ fn initial_provenance(preset: Preset, policy: &Policy) -> BTreeMap<String, Polic
         "llm.monthly_budget_usd",
         "visibility.individual",
         "visibility.require_consent",
+        "briefing.enabled",
+        "briefing.min_changed_lines",
         "selfcheck.questions",
         "selfcheck.types",
         "selfcheck.answerer",
@@ -265,6 +267,23 @@ fn apply_visibility_and_selfcheck(
             &mut policy.visibility.require_consent,
             vis.require_consent,
             "visibility.require_consent",
+            source,
+            provenance,
+        );
+    }
+
+    if let Some(briefing) = layer.briefing {
+        set_opt(
+            &mut policy.briefing.enabled,
+            briefing.enabled,
+            "briefing.enabled",
+            source,
+            provenance,
+        );
+        set_opt(
+            &mut policy.briefing.min_changed_lines,
+            briefing.min_changed_lines,
+            "briefing.min_changed_lines",
             source,
             provenance,
         );

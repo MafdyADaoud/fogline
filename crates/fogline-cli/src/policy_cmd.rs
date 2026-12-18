@@ -102,6 +102,8 @@ pub fn run_explain(file: &Path, target_path: &str) -> Result<()> {
         ("scoring.critical_threshold", p.scoring.critical_threshold.to_string()),
         ("scoring.min_experts", p.scoring.min_experts.to_string()),
         ("scoring.critical_paths", format!("{:?}", p.scoring.critical_paths)),
+        ("briefing.enabled", p.briefing.enabled.to_string()),
+        ("briefing.min_changed_lines", p.briefing.min_changed_lines.to_string()),
         ("selfcheck.questions", p.selfcheck.questions.to_string()),
         ("selfcheck.answerer", format!("{:?}", p.selfcheck.answerer)),
         ("selfcheck.language", p.selfcheck.language.clone()),

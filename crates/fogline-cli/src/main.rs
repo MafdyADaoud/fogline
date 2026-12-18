@@ -1,5 +1,6 @@
 //! `fogline` — see who on your team understands which parts of your codebase.
 
+mod brief;
 mod glob;
 mod map;
 mod policy_cmd;
@@ -53,11 +54,35 @@ enum Command {
         #[arg(long, default_value_t = 12)]
         months: u32,
     },
-    /// Write a 2-minute brief for a module or path (planned, P2-03).
-    #[command(hide = true)]
+    /// Generate and update a PR comprehension briefing comment.
     Brief {
-        /// Module or path to brief.
-        path: String,
+        /// Repository root path.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Pull request number (auto-detected from `GITHUB_EVENT_PATH` in Action mode).
+        #[arg(long)]
+        pr: Option<u64>,
+        /// Target `owner/name` repository (defaults to `GITHUB_REPOSITORY` in Action mode).
+        #[arg(long)]
+        repo: Option<String>,
+        /// Platform adapter mode (`action` keeps code on the runner; `app` uses the REST API).
+        #[arg(long, value_enum, default_value_t = brief::BriefMode::Action)]
+        mode: brief::BriefMode,
+        /// Path to an explicit `.fogline.yml` policy file.
+        #[arg(long)]
+        policy: Option<PathBuf>,
+        /// Override `briefing.min_changed_lines` from the policy.
+        #[arg(long)]
+        min_lines: Option<u32>,
+        /// Render the briefing Markdown without posting or updating a PR comment.
+        #[arg(long)]
+        dry_run: bool,
+        /// Override the platform REST API base URL.
+        #[arg(long)]
+        api_url: Option<String>,
+        /// Override the LLM provider base URL.
+        #[arg(long)]
+        llm_base_url: Option<String>,
     },
     /// Run the self-check for the current branch's changes (planned, P2-04).
     #[command(hide = true)]
@@ -172,7 +197,36 @@ fn main() -> ExitCode {
             },
             PolicyAction::Simulate { .. } => coming("fogline policy simulate", "P2-05"),
         },
-        Command::Brief { .. } => coming("fogline brief", "P2-03"),
+        Command::Brief {
+            path,
+            pr,
+            repo,
+            mode,
+            policy,
+            min_lines,
+            dry_run,
+            api_url,
+            llm_base_url,
+        } => {
+            let args = brief::BriefCliArgs {
+                path,
+                pr,
+                repo,
+                mode,
+                policy_file: policy,
+                min_lines,
+                dry_run,
+                api_url,
+                llm_base_url,
+            };
+            match brief::run_brief_command(&args) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("error: {err:#}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Command::Check => coming("fogline check", "P2-04"),
         Command::Mcp { .. } => coming("fogline mcp", "P3-06"),
         Command::Hook { .. } => coming("fogline hook", "P4-01"),

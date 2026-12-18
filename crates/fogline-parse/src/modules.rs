@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::ParseError;
 use crate::extract::{ParsedFile, parse_source};
 use crate::lang::Language;
+use crate::resolve::{ModuleMeta, compute_fan_in, populate_manifest_meta};
 
 const SKIP_DIRS: &[&str] = &[
     ".git",
@@ -56,6 +57,7 @@ struct ModuleBuilder {
     line_count: u64,
     symbols: BTreeSet<String>,
     imports: BTreeSet<String>,
+    meta: ModuleMeta,
 }
 
 struct RepoFiles {
@@ -66,13 +68,37 @@ struct RepoFiles {
 /// Scan `repo_root`, parse supported source files, detect module boundaries, and compute
 /// cross-module import fan-in.
 ///
+/// Walks the filesystem skipping common build/output directories. Prefer
+/// [`scan_modules_from_files`] when a git-tracked file list is available.
+///
 /// # Errors
 ///
 /// Returns [`ParseError`] if reading directories/files fails or `tree-sitter` fails to parse a
 /// source file.
 pub fn scan_modules(repo_root: &Path) -> Result<Vec<ModuleInfo>, ParseError> {
     let repo_files = collect_and_parse(repo_root)?;
-    let rust_crates_with_submods = detect_rust_crates_with_submodules(&repo_files);
+    Ok(build_modules(repo_root, &repo_files))
+}
+
+/// Scan only the repository-relative `tracked_files` inside `repo_root` (for example from
+/// `fogline_git::list_tracked_files`), so untracked and ignored files never become modules.
+///
+/// Missing files, directories, symlinks, and paths escaping `repo_root` are skipped safely.
+///
+/// # Errors
+///
+/// Returns [`ParseError`] if reading a tracked source file fails or `tree-sitter` fails to parse
+/// it.
+pub fn scan_modules_from_files<S: AsRef<str>>(
+    repo_root: &Path,
+    tracked_files: &[S],
+) -> Result<Vec<ModuleInfo>, ParseError> {
+    let repo_files = collect_and_parse_files(repo_root, tracked_files)?;
+    Ok(build_modules(repo_root, &repo_files))
+}
+
+fn build_modules(repo_root: &Path, repo_files: &RepoFiles) -> Vec<ModuleInfo> {
+    let rust_crates_with_submods = detect_rust_crates_with_submodules(repo_files);
 
     let mut builders: BTreeMap<String, ModuleBuilder> = BTreeMap::new();
 
@@ -92,32 +118,94 @@ pub fn scan_modules(repo_root: &Path) -> Result<Vec<ModuleInfo>, ParseError> {
         entry.line_count += pf.line_count;
         entry.symbols.extend(pf.symbols.iter().cloned());
         entry.imports.extend(pf.imports.iter().cloned());
+        entry.meta.file_imports.push((pf.path.clone(), pf.imports.clone()));
+        match pf.language {
+            Language::Java => entry.meta.java_packages.extend(pf.namespaces.iter().cloned()),
+            Language::CSharp => entry.meta.csharp_namespaces.extend(pf.namespaces.iter().cloned()),
+            _ => {}
+        }
     }
 
     attach_manifest_files(&repo_files.all_files, &mut builders);
 
-    let mut modules: Vec<ModuleInfo> = builders
-        .into_iter()
-        .filter_map(|(root_path, b)| {
-            let language = b.language?;
-            let name = root_path.rsplit('/').next().unwrap_or(&root_path).to_string();
-            Some(ModuleInfo {
-                root_path,
-                name,
-                language,
-                files: b.files.into_iter().collect(),
-                line_count: b.line_count,
-                symbols: b.symbols.into_iter().collect(),
-                imports: b.imports.into_iter().collect(),
-                depends_on: Vec::new(),
-                imported_by: Vec::new(),
-                fan_in: 0,
-            })
-        })
-        .collect();
+    let mut modules = Vec::with_capacity(builders.len());
+    let mut metas = Vec::with_capacity(builders.len());
+    for (root_path, b) in builders {
+        let Some(language) = b.language else {
+            continue;
+        };
+        let name = root_path.rsplit('/').next().unwrap_or(&root_path).to_string();
+        modules.push(ModuleInfo {
+            root_path,
+            name,
+            language,
+            files: b.files.into_iter().collect(),
+            line_count: b.line_count,
+            symbols: b.symbols.into_iter().collect(),
+            imports: b.imports.into_iter().collect(),
+            depends_on: Vec::new(),
+            imported_by: Vec::new(),
+            fan_in: 0,
+        });
+        metas.push(b.meta);
+    }
 
-    compute_fan_in(&mut modules);
-    Ok(modules)
+    populate_manifest_meta(repo_root, &repo_files.all_files, &modules, &mut metas);
+    compute_fan_in(&mut modules, &metas);
+    modules
+}
+
+fn collect_and_parse_files<S: AsRef<str>>(
+    repo_root: &Path,
+    tracked_files: &[S],
+) -> Result<RepoFiles, ParseError> {
+    let mut all_files = BTreeSet::new();
+    let mut parsed = Vec::new();
+
+    for raw in tracked_files {
+        let Some(rel_str) = normalize_rel_path(raw.as_ref()) else {
+            continue;
+        };
+        let full_path = repo_root.join(&rel_str);
+        let Ok(meta) = fs::symlink_metadata(&full_path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        all_files.insert(rel_str.clone());
+        if let Some(language) = Language::from_path(&full_path) {
+            let bytes = fs::read(&full_path)
+                .map_err(|e| ParseError::Io { path: full_path, detail: e.to_string() })?;
+            let source = String::from_utf8_lossy(&bytes);
+            parsed.push(parse_source(&rel_str, language, &source)?);
+        }
+    }
+
+    Ok(RepoFiles { all_files, parsed })
+}
+
+fn normalize_rel_path(raw: &str) -> Option<String> {
+    let unified = raw.replace('\\', "/");
+    let trimmed = unified.trim();
+    if trimmed.is_empty() || trimmed.starts_with('/') {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for seg in trimmed.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => return None,
+            other => {
+                // Reject Windows drive-letter prefixes such as `C:`.
+                if parts.is_empty() && other.contains(':') {
+                    return None;
+                }
+                parts.push(other);
+            }
+        }
+    }
+    if parts.is_empty() { None } else { Some(parts.join("/")) }
 }
 
 fn collect_and_parse(repo_root: &Path) -> Result<RepoFiles, ParseError> {
@@ -183,11 +271,14 @@ fn to_slash(path: &Path) -> String {
         .join("/")
 }
 
-fn parent_dir(rel_path: &str) -> &str {
+pub(crate) fn parent_dir(rel_path: &str) -> &str {
     rel_path.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
-fn find_nearest_ancestor(start_dir: &str, mut predicate: impl FnMut(&str) -> bool) -> Option<&str> {
+pub(crate) fn find_nearest_ancestor(
+    start_dir: &str,
+    mut predicate: impl FnMut(&str) -> bool,
+) -> Option<&str> {
     let mut cur = start_dir;
     loop {
         if predicate(cur) {
@@ -200,7 +291,7 @@ fn find_nearest_ancestor(start_dir: &str, mut predicate: impl FnMut(&str) -> boo
     }
 }
 
-fn join_rel(dir: &str, suffix: &str) -> String {
+pub(crate) fn join_rel(dir: &str, suffix: &str) -> String {
     if dir.is_empty() { suffix.to_string() } else { format!("{dir}/{suffix}") }
 }
 
@@ -333,65 +424,4 @@ fn attach_manifest_files(
             builder.files.insert(file.clone());
         }
     }
-}
-
-fn compute_fan_in(modules: &mut [ModuleInfo]) {
-    let mut deps_by_idx: Vec<BTreeSet<String>> = vec![BTreeSet::new(); modules.len()];
-
-    for (idx, module) in modules.iter().enumerate() {
-        for (other_idx, other) in modules.iter().enumerate() {
-            if idx == other_idx {
-                continue;
-            }
-            if module_imports_target(module, other) {
-                deps_by_idx[idx].insert(other.root_path.clone());
-            }
-        }
-    }
-
-    let mut imported_by: Vec<BTreeSet<String>> = vec![BTreeSet::new(); modules.len()];
-    let root_to_idx: BTreeMap<&str, usize> =
-        modules.iter().enumerate().map(|(i, m)| (m.root_path.as_str(), i)).collect();
-
-    for (src_idx, deps) in deps_by_idx.iter().enumerate() {
-        for target_root in deps {
-            if let Some(&target_idx) = root_to_idx.get(target_root.as_str()) {
-                imported_by[target_idx].insert(modules[src_idx].root_path.clone());
-            }
-        }
-    }
-
-    for (idx, module) in modules.iter_mut().enumerate() {
-        module.depends_on = deps_by_idx[idx].iter().cloned().collect();
-        module.imported_by = imported_by[idx].iter().cloned().collect();
-        #[allow(clippy::cast_possible_truncation)]
-        {
-            module.fan_in = module.imported_by.len() as u32;
-        }
-    }
-}
-
-fn module_imports_target(source: &ModuleInfo, target: &ModuleInfo) -> bool {
-    let target_name = target.name.as_str();
-    let target_crate = target_name.replace('-', "_");
-    let target_slash = target.root_path.as_str();
-    let target_dot = target.root_path.replace('/', ".");
-
-    source.imports.iter().any(|imp| {
-        let s = imp.as_str();
-        match source.language {
-            Language::Rust => {
-                s.starts_with(&format!("crate::{target_name}::"))
-                    || s == format!("crate::{target_name}")
-                    || s.starts_with(&format!("{target_crate}::"))
-                    || s == target_crate
-            }
-            Language::TypeScript | Language::JavaScript => {
-                s.contains(&format!("/{target_name}")) || s == format!("../{target_name}")
-            }
-            Language::Python => s == target_dot || s.starts_with(&format!("{target_dot}.")),
-            Language::Go => s.ends_with(&format!("/{target_slash}")) || s == target_slash,
-            Language::Java | Language::CSharp => s.contains(target_name),
-        }
-    })
 }

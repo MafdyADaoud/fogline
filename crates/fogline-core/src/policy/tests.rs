@@ -397,6 +397,7 @@ fn unsupported_version_and_full_layer_serde_round_trip() {
             individual: Some(VisibilityLevel::Private),
             require_consent: Some(true),
         }),
+        briefing: Some(super::BriefingLayer { enabled: Some(true), min_changed_lines: Some(50) }),
         selfcheck: Some(SelfCheckLayer {
             questions: Some(3),
             types: Some(vec![QuestionType::Explain, QuestionType::PredictOutput]),
@@ -660,4 +661,47 @@ fn org_floor_caps_visibility_on_the_ladder() {
     )
     .expect_err("team is wider than a lead cap");
     assert!(matches!(err, PolicyError::FloorViolation { .. }), "{err:?}");
+}
+
+#[test]
+fn briefing_policy_presets_cascade_and_backwards_compat() {
+    assert_eq!(Policy::from_preset(Preset::Startup).briefing.min_changed_lines, 100);
+    assert_eq!(Policy::from_preset(Preset::Balanced).briefing.min_changed_lines, 50);
+    assert_eq!(Policy::from_preset(Preset::Regulated).briefing.min_changed_lines, 20);
+    for preset in [Preset::Startup, Preset::Balanced, Preset::Regulated] {
+        assert!(Policy::from_preset(preset).briefing.enabled);
+    }
+
+    let layers = vec![
+        (
+            PolicySource::Org,
+            PolicyLayer {
+                briefing: Some(super::BriefingLayer {
+                    enabled: Some(true),
+                    min_changed_lines: Some(75),
+                }),
+                ..Default::default()
+            },
+        ),
+        (
+            PolicySource::Repo,
+            PolicyLayer {
+                briefing: Some(super::BriefingLayer {
+                    enabled: Some(false),
+                    min_changed_lines: Some(15),
+                }),
+                ..Default::default()
+            },
+        ),
+    ];
+    let resolved = resolve_policy(Preset::Balanced, &layers, None).expect("resolve briefing");
+    assert!(!resolved.policy.briefing.enabled);
+    assert_eq!(resolved.policy.briefing.min_changed_lines, 15);
+    assert_eq!(resolved.source_of("briefing.enabled"), Some(&PolicySource::Repo));
+    assert_eq!(resolved.source_of("briefing.min_changed_lines"), Some(&PolicySource::Repo));
+
+    let mut json = serde_json::to_value(Policy::from_preset(Preset::Balanced)).expect("to json");
+    json.as_object_mut().expect("object").remove("briefing");
+    let decoded: Policy = serde_json::from_value(json).expect("decode without briefing");
+    assert_eq!(decoded.briefing, super::BriefingPolicy::default());
 }

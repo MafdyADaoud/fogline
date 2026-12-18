@@ -18,12 +18,12 @@ use serde::{Deserialize, Serialize};
 pub use floor::{OrgFloor, PolicyError};
 pub use resolve::{PolicySource, ResolvedPolicy, resolve_policy};
 pub use types::{
-    Answerer, BypassPolicy, CriticalityWeights, CriticalityWeightsLayer, DataLayer, DataPolicy,
-    DeploymentMode, DigestCadence, GameLayer, GameMode, GamePolicy, GateCondition, GateMode,
-    GateRule, LeaderboardMode, LlmLayer, LlmPolicy, LlmProvider, NotifyChannel, NotifyLayer,
-    NotifyPolicy, Platform, Policy, PolicyLayer, Preset, QuestionType, ScoringConfig, ScoringLayer,
-    SelfCheckLayer, SelfCheckPolicy, StreakLayer, StreakPolicy, VisibilityLayer, VisibilityLevel,
-    VisibilityPolicy, Weekday,
+    Answerer, BriefingLayer, BriefingPolicy, BypassPolicy, CriticalityWeights,
+    CriticalityWeightsLayer, DataLayer, DataPolicy, DeploymentMode, DigestCadence, GameLayer,
+    GameMode, GamePolicy, GateCondition, GateMode, GateRule, LeaderboardMode, LlmLayer, LlmPolicy,
+    LlmProvider, NotifyChannel, NotifyLayer, NotifyPolicy, Platform, Policy, PolicyLayer, Preset,
+    QuestionType, ScoringConfig, ScoringLayer, SelfCheckLayer, SelfCheckPolicy, StreakLayer,
+    StreakPolicy, VisibilityLayer, VisibilityLevel, VisibilityPolicy, Weekday,
 };
 
 /// The core scoring constants a team can tune (see `.fogline.yml`).

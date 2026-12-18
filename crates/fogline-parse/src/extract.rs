@@ -22,6 +22,9 @@ pub struct ParsedFile {
     pub symbols: Vec<String>,
     /// Raw import / dependency specifiers extracted from the AST.
     pub imports: Vec<String>,
+    /// Declared package or namespace names (Java `package`, C# `namespace`).
+    #[serde(default)]
+    pub namespaces: Vec<String>,
 }
 
 /// Parse `source` as `language` and extract line count, symbols, and imports.
@@ -50,7 +53,8 @@ pub fn parse_source(
     let bytes = source.as_bytes();
     let mut symbols = BTreeSet::new();
     let mut imports = BTreeSet::new();
-    collect_node(tree.root_node(), bytes, language, &mut symbols, &mut imports);
+    let mut namespaces = BTreeSet::new();
+    collect_node(tree.root_node(), bytes, language, &mut symbols, &mut imports, &mut namespaces);
 
     Ok(ParsedFile {
         path: path.to_string(),
@@ -58,6 +62,7 @@ pub fn parse_source(
         line_count: count_lines(source),
         symbols: symbols.into_iter().collect(),
         imports: imports.into_iter().collect(),
+        namespaces: namespaces.into_iter().collect(),
     })
 }
 
@@ -101,6 +106,7 @@ fn collect_node(
     language: Language,
     symbols: &mut BTreeSet<String>,
     imports: &mut BTreeSet<String>,
+    namespaces: &mut BTreeSet<String>,
 ) {
     // Iterative pre-order walk: deeply nested ASTs (minified or generated code) would overflow
     // the stack with recursion.
@@ -113,8 +119,8 @@ fn collect_node(
             }
             Language::Python => visit_python(current, bytes, symbols, imports),
             Language::Go => visit_go(current, bytes, symbols, imports),
-            Language::Java => visit_java(current, bytes, symbols, imports),
-            Language::CSharp => visit_csharp(current, bytes, symbols, imports),
+            Language::Java => visit_java(current, bytes, symbols, imports, namespaces),
+            Language::CSharp => visit_csharp(current, bytes, symbols, imports, namespaces),
         }
         let mut cursor = current.walk();
         let children: Vec<Node<'_>> = current.children(&mut cursor).collect();
@@ -250,6 +256,7 @@ fn visit_java(
     bytes: &[u8],
     symbols: &mut BTreeSet<String>,
     imports: &mut BTreeSet<String>,
+    namespaces: &mut BTreeSet<String>,
 ) {
     match node.kind() {
         "class_declaration"
@@ -257,6 +264,12 @@ fn visit_java(
         | "enum_declaration"
         | "record_declaration"
         | "method_declaration" => push_name_field(node, bytes, symbols),
+        "package_declaration" => {
+            let text = strip_import_stmt(node_text(node, bytes), "package");
+            if !text.is_empty() {
+                namespaces.insert(text.to_string());
+            }
+        }
         "import_declaration" => {
             let text = strip_import_stmt(node_text(node, bytes), "import");
             if !text.is_empty() {
@@ -272,6 +285,7 @@ fn visit_csharp(
     bytes: &[u8],
     symbols: &mut BTreeSet<String>,
     imports: &mut BTreeSet<String>,
+    namespaces: &mut BTreeSet<String>,
 ) {
     match node.kind() {
         "class_declaration"
@@ -280,12 +294,22 @@ fn visit_csharp(
         | "record_declaration"
         | "enum_declaration"
         | "method_declaration" => push_name_field(node, bytes, symbols),
+        "namespace_declaration" | "file_scoped_namespace_declaration" => {
+            if let Some(name_node) = node.child_by_field_name("name") {
+                let name = node_text(name_node, bytes).trim();
+                if !name.is_empty() {
+                    namespaces.insert(name.to_string());
+                }
+            }
+        }
         "using_directive" => {
             let trimmed = node_text(node, bytes).trim();
             let raw = trimmed.strip_prefix("global").map_or(trimmed, str::trim);
             let spec = strip_import_stmt(raw, "using");
-            if !spec.is_empty() {
-                imports.insert(spec.to_string());
+            // Unwrap alias directives (`using Foo = Acme.Bar;`) to their target namespace/type.
+            let target = spec.split_once('=').map_or(spec, |(_, rhs)| rhs.trim());
+            if !target.is_empty() {
+                imports.insert(target.to_string());
             }
         }
         _ => {}
@@ -351,15 +375,25 @@ mod tests {
         .expect("parse java");
         assert_eq!(java.symbols, vec!["Ledger", "balance"]);
         assert_eq!(java.imports, vec!["java.util.List"]);
+        assert_eq!(java.namespaces, vec!["com.acme"]);
 
         let cs = parse_source(
             "Notifier.cs",
             Language::CSharp,
-            "using System;\nnamespace Notify;\npublic class Notifier { public void Send() {} }\n",
+            "using System;\nusing Alias = Acme.Core;\nnamespace Notify;\npublic class Notifier { public void Send() {} }\n",
         )
         .expect("parse csharp");
         assert_eq!(cs.symbols, vec!["Notifier", "Send"]);
-        assert_eq!(cs.imports, vec!["System"]);
+        assert_eq!(cs.imports, vec!["Acme.Core", "System"]);
+        assert_eq!(cs.namespaces, vec!["Notify"]);
+
+        let cs_block = parse_source(
+            "Block.cs",
+            Language::CSharp,
+            "namespace Acme.Services {\n  public class Worker {}\n}\n",
+        )
+        .expect("parse csharp block ns");
+        assert_eq!(cs_block.namespaces, vec!["Acme.Services"]);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Repository history walk, per-commit file stats and attribution pipeline using `gix`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use gix::bstr::ByteSlice;
@@ -83,6 +83,34 @@ impl Default for WalkOptions {
     fn default() -> Self {
         Self { rev: "HEAD".to_string(), since_unix_secs: None }
     }
+}
+
+/// List regular files tracked in the Git index at `repo_path`, sorted and normalized with
+/// forward slashes.
+///
+/// Symlinks and submodules (gitlinks) are excluded so callers only receive regular repository
+/// files; untracked and ignored files are never included.
+///
+/// # Errors
+///
+/// Returns [`GitError`] if the repository cannot be opened or its index cannot be read.
+pub fn list_tracked_files(repo_path: &Path) -> Result<Vec<String>, GitError> {
+    let repo = gix::open(repo_path).map_err(|e| GitError::Open(e.to_string()))?;
+    let index = repo.index_or_empty().map_err(|e| GitError::Traversal(e.to_string()))?;
+    let mut files = BTreeSet::new();
+    for entry in index.entries() {
+        if !matches!(
+            entry.mode,
+            gix::index::entry::Mode::FILE | gix::index::entry::Mode::FILE_EXECUTABLE
+        ) {
+            continue;
+        }
+        let rel = entry.path(&index).to_str_lossy().replace('\\', "/");
+        if !rel.is_empty() {
+            files.insert(rel);
+        }
+    }
+    Ok(files.into_iter().collect())
 }
 
 /// Walk commit history from `options.rev` in `repo_path` and compute per-commit file stats and

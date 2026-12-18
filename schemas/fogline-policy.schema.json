@@ -4,6 +4,17 @@
   "description": "Sparse policy layer used in `.fogline.yml`, org/team policies and path overrides.",
   "type": "object",
   "properties": {
+    "briefing": {
+      "description": "Partial PR briefing overrides.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/BriefingLayer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "data": {
       "description": "Partial data retention overrides.",
       "anyOf": [
@@ -170,6 +181,28 @@
           ]
         }
       ]
+    },
+    "BriefingLayer": {
+      "description": "Partial PR briefing configuration layer.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Override whether PR briefing comments are enabled.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "min_changed_lines": {
+          "description": "Override minimum changed lines required to post a briefing.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0.0
+        }
+      }
     },
     "BypassPolicy": {
       "description": "Bypass policy for a merge gate rule.",

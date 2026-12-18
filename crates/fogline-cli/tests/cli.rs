@@ -265,17 +265,17 @@ fn help_lists_only_commands_that_work() {
     let out = Command::new(fogline_bin()).arg("--help").output().expect("run fogline --help");
     assert!(out.status.success());
     let help = String::from_utf8_lossy(&out.stdout);
-    for shown in ["scan", "map", "policy", "demo"] {
+    for shown in ["scan", "map", "brief", "policy", "demo"] {
         assert!(help.contains(&format!("  {shown} ")), "`{shown}` missing from help: {help}");
     }
-    for hidden in ["brief", "check", "mcp", "hook"] {
+    for hidden in ["check", "mcp", "hook"] {
         assert!(!help.contains(&format!("  {hidden} ")), "`{hidden}` should be hidden: {help}");
     }
 
     // Planned commands still answer with a clear message and exit code 2.
-    let brief = Command::new(fogline_bin()).args(["brief", "src"]).output().expect("run brief");
-    assert_eq!(brief.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&brief.stderr).contains("not implemented yet"));
+    let check = Command::new(fogline_bin()).arg("check").output().expect("run check");
+    assert_eq!(check.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&check.stderr).contains("not implemented yet"));
 }
 
 #[test]
@@ -617,4 +617,123 @@ fn mailmap_merges_two_emails_into_one_member_without_fading_evidence() {
             assert!(!lower.contains(needle), "{label} leaks `{needle}`:\n{text}");
         }
     }
+}
+
+#[test]
+fn brief_skips_small_pr_without_llm_key_and_policy_explains_briefing() {
+    let dir = TempDir::new("brief-small-pr");
+    let p = &dir.path;
+    run_git(p, &["init", "-b", "main"]);
+    run_git(p, &["config", "user.name", "Alice"]);
+    run_git(p, &["config", "user.email", "alice@example.com"]);
+    fs::create_dir_all(p.join("src")).expect("mkdir src");
+    fs::write(p.join("src/lib.rs"), "pub fn greet() -> &'static str { \"hi\" }\n").expect("write");
+    run_git(p, &["add", "."]);
+    run_git(p, &["commit", "-q", "-m", "base"]);
+    let base_sha = String::from_utf8_lossy(
+        &Command::new("git")
+            .arg("-C")
+            .arg(p)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .expect("base sha")
+            .stdout,
+    )
+    .trim()
+    .to_string();
+
+    fs::write(p.join("src/lib.rs"), "pub fn greet() -> &'static str { \"hello\" }\n")
+        .expect("write head");
+    run_git(p, &["add", "."]);
+    run_git(p, &["commit", "-q", "-m", "tiny tweak"]);
+    let head_sha = String::from_utf8_lossy(
+        &Command::new("git")
+            .arg("-C")
+            .arg(p)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .expect("head sha")
+            .stdout,
+    )
+    .trim()
+    .to_string();
+
+    let event_path = p.join("event.json");
+    let event = serde_json::json!({
+        "repository": { "full_name": "acme/repo" },
+        "pull_request": {
+            "number": 12,
+            "title": "Tiny tweak",
+            "body": "",
+            "state": "open",
+            "user": { "login": "alice", "id": 1 },
+            "base": { "ref": "main", "sha": base_sha },
+            "head": { "ref": "tweak", "sha": head_sha },
+            "html_url": "https://github.com/acme/repo/pull/12",
+            "draft": false,
+            "additions": 1,
+            "deletions": 1,
+            "changed_files": 1
+        }
+    });
+    fs::write(&event_path, event.to_string()).expect("write event");
+
+    let out = Command::new(fogline_bin())
+        .args(["brief", "--mode", "action"])
+        .arg(p)
+        .env("GITHUB_TOKEN", "unused-for-skip")
+        .env("GITHUB_EVENT_PATH", &event_path)
+        .env("GITHUB_REPOSITORY", "acme/repo")
+        .env("GITHUB_WORKSPACE", p)
+        .env_remove("FOGLINE_LLM_KEY")
+        .output()
+        .expect("run fogline brief");
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("Skipped PR briefing"), "unexpected stdout: {stdout}");
+    assert!(stdout.contains("below threshold 50"), "unexpected stdout: {stdout}");
+
+    let policy_path = p.join(".fogline.yml");
+    fs::write(&policy_path, "version: 1\nbriefing:\n  enabled: true\n  min_changed_lines: 25\n")
+        .expect("write policy");
+    let explain = Command::new(fogline_bin())
+        .args(["policy", "explain", "--file"])
+        .arg(&policy_path)
+        .arg("src/lib.rs")
+        .output()
+        .expect("run policy explain");
+    assert!(explain.status.success(), "stderr: {}", String::from_utf8_lossy(&explain.stderr));
+    let exp_out = String::from_utf8_lossy(&explain.stdout);
+    assert!(exp_out.contains("briefing.enabled"), "{exp_out}");
+    assert!(exp_out.contains("briefing.min_changed_lines"), "{exp_out}");
+    assert!(exp_out.contains("25"), "{exp_out}");
+}
+
+#[test]
+fn scan_ignores_untracked_and_gitignored_source_files() {
+    let dir = TempDir::new("scan-tracked-only");
+    let p = &dir.path;
+    run_git(p, &["init", "-b", "main"]);
+    run_git(p, &["config", "user.name", "Alice"]);
+    run_git(p, &["config", "user.email", "alice@example.com"]);
+    fs::write(p.join(".gitignore"), "ignored_mod/\n").expect("write gitignore");
+    fs::create_dir_all(p.join("tracked_mod")).expect("mkdir tracked");
+    fs::create_dir_all(p.join("untracked_mod")).expect("mkdir untracked");
+    fs::create_dir_all(p.join("ignored_mod")).expect("mkdir ignored");
+    fs::write(p.join("tracked_mod/lib.rs"), "pub fn real() -> u32 { 1 }\n").expect("write");
+    fs::write(p.join("untracked_mod/lib.rs"), "pub fn noise() -> u32 { 2 }\n").expect("write");
+    fs::write(p.join("ignored_mod/app.ts"), "export const gen = 3;\n").expect("write");
+    run_git(p, &["add", ".gitignore", "tracked_mod/lib.rs"]);
+    run_git(p, &["commit", "-q", "-m", "initial"]);
+
+    let out = Command::new(fogline_bin())
+        .args(["scan", "--no-store"])
+        .arg(p)
+        .output()
+        .expect("run fogline scan");
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("tracked_mod"), "missing tracked_mod:\n{stdout}");
+    assert!(!stdout.contains("untracked_mod"), "untracked_mod leaked:\n{stdout}");
+    assert!(!stdout.contains("ignored_mod"), "ignored_mod leaked:\n{stdout}");
 }
