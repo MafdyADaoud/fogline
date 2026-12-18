@@ -214,6 +214,27 @@ pub fn score_grading_case(case: &GradingEvalCase, out: &AnswerGradingOutput) -> 
     if err <= case.tolerance { 1.0 } else { (1.0 - (err - case.tolerance)).max(0.0) }
 }
 
+/// Turn one eval call's result into an output to score.
+///
+/// A model answer that isn't valid JSON or fails its schema scores 0 for that case (a real model
+/// can do that, and it should count against the suite rather than abort it). Budget, transport and
+/// HTTP errors still abort the run: they say nothing about prompt quality.
+fn scored_output<T>(
+    result: Result<T, LlmError>,
+    id: &str,
+    failures: &mut Vec<EvalCaseFailure>,
+) -> Result<Option<T>, LlmError> {
+    match result {
+        Ok(out) => Ok(Some(out)),
+        Err(LlmError::InvalidJson(e) | LlmError::SchemaValidation(e)) => {
+            failures
+                .push(EvalCaseFailure { id: id.to_string(), reason: format!("scored 0.00: {e}") });
+            Ok(None)
+        }
+        Err(other) => Err(other),
+    }
+}
+
 fn is_arabic_char(c: char) -> bool {
     matches!(c, '\u{0600}'..='\u{06FF}' | '\u{0750}'..='\u{077F}')
 }
@@ -238,7 +259,11 @@ pub async fn run_briefing_eval<P: LlmProvider>(
     let mut passed = 0_usize;
     let mut failures = Vec::new();
     for case in cases {
-        let out = service.pr_briefing(&case.input).await?;
+        let Some(out) =
+            scored_output(service.pr_briefing(&case.input).await, &case.id, &mut failures)?
+        else {
+            continue;
+        };
         let s = score_briefing_case(case, &out);
         sum += s;
         if s >= 0.8 {
@@ -281,7 +306,11 @@ pub async fn run_questions_eval<P: LlmProvider>(
     let mut passed = 0_usize;
     let mut failures = Vec::new();
     for case in cases {
-        let out = service.selfcheck_questions(&case.input).await?;
+        let Some(out) =
+            scored_output(service.selfcheck_questions(&case.input).await, &case.id, &mut failures)?
+        else {
+            continue;
+        };
         let s = score_questions_case(case, &out);
         sum += s;
         if s >= 0.8 {
@@ -324,7 +353,11 @@ pub async fn run_grading_eval<P: LlmProvider>(
     let mut passed = 0_usize;
     let mut failures = Vec::new();
     for case in cases {
-        let out = service.grade_answer(&case.input).await?;
+        let Some(out) =
+            scored_output(service.grade_answer(&case.input).await, &case.id, &mut failures)?
+        else {
+            continue;
+        };
         let s = score_grading_case(case, &out);
         sum += s;
         if s >= 0.8 {
