@@ -86,3 +86,41 @@ fn regression_gate_fails_on_drop_larger_than_five_points() {
         "drop > 5.0 points must fail CI"
     );
 }
+
+/// A model that answers with something other than valid JSON.
+struct NonJsonProvider;
+
+impl fogline_llm::LlmProvider for NonJsonProvider {
+    fn provider_kind(&self) -> fogline_core::policy::LlmProvider {
+        fogline_core::policy::LlmProvider::Anthropic
+    }
+
+    fn complete(
+        &self,
+        req: fogline_llm::LlmCompletionRequest,
+    ) -> fogline_llm::ProviderFuture<'_, fogline_llm::LlmCompletionResponse> {
+        Box::pin(async move {
+            Ok(fogline_llm::LlmCompletionResponse {
+                text: "Sure! Here is my briefing.".to_string(),
+                model: req.model,
+                input_tokens: 10,
+                output_tokens: 10,
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn invalid_model_answers_score_zero_instead_of_aborting_the_suite() {
+    let briefing: Vec<BriefingEvalCase> = serde_json::from_str(
+        &fs::read_to_string(evals_dir().join("briefing.json")).expect("read briefing.json"),
+    )
+    .expect("parse briefing.json");
+    let service = LlmService::new(default_eval_policy(), NonJsonProvider);
+    let res = run_briefing_eval(&service, &briefing, MIN_EVAL_EXAMPLES)
+        .await
+        .expect("a bad answer is a 0, not an error");
+    assert_eq!(res.case_count, briefing.len());
+    assert!(res.score_pct.abs() < 1e-12);
+    assert_eq!(res.failures.len(), briefing.len());
+}

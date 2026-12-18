@@ -1,0 +1,46 @@
+name: LLM evals
+
+# Live eval gate for P2-02 (decision on #93): run the briefing, questions and grading suites
+# against claude-haiku-5-5 and fail on a drop of more than 5 points against
+# crates/fogline-llm/evals/baseline_live.json. Only runs when prompts, eval sets or the LLM
+# layer change, because every run calls the paid API. The key lives in the protected
+# `llm-evals` environment, so each run waits for the maintainer's approval, and PRs from
+# forks never see it.
+
+on:
+  pull_request:
+    paths:
+      - "crates/fogline-llm/**"
+      - ".github/workflows/llm-evals.yml"
+  workflow_dispatch:
+    inputs:
+      rebaseline:
+        description: "Record new baseline scores instead of checking against them"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: llm-evals-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  live-evals:
+    name: LLM evals (live)
+    runs-on: ubuntu-latest
+    environment: llm-evals
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run the eval suites against claude-haiku-5-5
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FOGLINE_REBASELINE: ${{ inputs.rebaseline && '1' || '0' }}
+        run: cargo test --locked -p fogline-llm --test live_evals -- --ignored --nocapture
