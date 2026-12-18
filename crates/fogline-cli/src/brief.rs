@@ -210,6 +210,14 @@ pub fn run_brief_command(args: &BriefCliArgs) -> Result<()> {
         ..BriefingOptions::default()
     };
 
+    if matches!(
+        policy.llm.provider,
+        LlmProviderKind::AzureOpenai | LlmProviderKind::Bedrock | LlmProviderKind::Gemini
+    ) && openai_compatible_base_url(policy.llm.provider, args.llm_base_url.as_deref()).is_none()
+    {
+        anyhow::bail!("{}", missing_base_url_message(policy.llm.provider));
+    }
+
     let llm = LlmService::new(
         policy.llm.clone(),
         LazyEnvProvider {
@@ -491,15 +499,37 @@ impl LazyEnvProvider {
                 | LlmProviderKind::AzureOpenai
                 | LlmProviderKind::Bedrock
                 | LlmProviderKind::Gemini => {
+                    let base = openai_compatible_base_url(kind, base_override.as_deref())
+                        .ok_or_else(|| LlmError::Transport(missing_base_url_message(kind)))?;
                     let key = read_api_key(&key_env)?;
-                    let cfg = OpenAiCompatibleConfig::openai(key)?.with_base_url(
-                        base_override.unwrap_or_else(|| DEFAULT_OPENAI_BASE_URL.to_string()),
-                    );
+                    let cfg = OpenAiCompatibleConfig::openai(key)?.with_base_url(base);
                     OpenAiCompatibleProvider::new(cfg)?.complete(req).await
                 }
             }
         })
     }
+}
+
+/// Base URL for providers spoken to through the OpenAI-compatible client.
+///
+/// Only the `openai` provider may fall back to `api.openai.com`. Azure, Bedrock and Gemini keys
+/// must never go to that URL by default, so those providers need an explicit `--llm-base-url`.
+fn openai_compatible_base_url(
+    kind: LlmProviderKind,
+    base_override: Option<&str>,
+) -> Option<String> {
+    match base_override.map(str::trim).filter(|u| !u.is_empty()) {
+        Some(url) => Some(url.to_string()),
+        None if kind == LlmProviderKind::Openai => Some(DEFAULT_OPENAI_BASE_URL.to_string()),
+        None => None,
+    }
+}
+
+fn missing_base_url_message(kind: LlmProviderKind) -> String {
+    format!(
+        "LLM provider {kind:?} needs --llm-base-url pointing at its OpenAI-compatible endpoint; \
+         refusing to send its API key to the default OpenAI URL"
+    )
 }
 
 fn read_api_key(env_name: &str) -> Result<String, LlmError> {
@@ -635,7 +665,7 @@ mod tests {
                     .comments
                     .iter()
                     .map(|(id, login, b)| {
-                        json!({ "id": id, "user": { "login": login, "id": 99 }, "body": b })
+                        json!({ "id": id, "user": { "login": login, "id": 99, "type": if login == "fogline-bot" { "Bot" } else { "User" } }, "body": b })
                     })
                     .collect();
                 HttpResponse {
@@ -655,7 +685,7 @@ mod tests {
                     headers: Vec::new(),
                     body: json!({
                         "id": id,
-                        "user": { "login": "fogline-bot", "id": 99 },
+                        "user": { "login": "fogline-bot", "id": 99, "type": "Bot" },
                         "body": text
                     })
                     .to_string(),
@@ -673,7 +703,7 @@ mod tests {
                     headers: Vec::new(),
                     body: json!({
                         "id": id,
-                        "user": { "login": "fogline-bot", "id": 99 },
+                        "user": { "login": "fogline-bot", "id": 99, "type": "Bot" },
                         "body": text
                     })
                     .to_string(),
@@ -777,6 +807,69 @@ mod tests {
         assert_eq!(briefings.len(), 1);
         assert!(briefings[0].2.contains(&sha2[..7]));
         assert!(!briefings[0].2.contains(&sha1[..7]));
+    }
+
+    #[tokio::test]
+    async fn never_edits_a_human_comment_that_carries_the_marker() {
+        let sha = "4444444444444444444444444444444444444444";
+        let mock_gh = StatefulGitHubMock::new(
+            gh_pr_json(sha, 60, 20, "Refactor retries"),
+            json!([{
+                "filename": "src/payments/charge.rs",
+                "status": "modified",
+                "additions": 60,
+                "deletions": 20,
+                "patch": "@@ -1,3 +1,5 @@\n+retry();\n"
+            }]),
+        );
+        let planted =
+            format!("{BRIEFING_COMMENT_MARKER}\nI wrote this, please do not overwrite it.");
+        let quoted = format!("> {BRIEFING_COMMENT_MARKER}\n> the bot said something");
+        mock_gh.add_comment("mallory", &planted);
+        mock_gh.add_comment("reviewer", &quoted);
+        let adapter =
+            GitHubAppAdapter::with_transport(GitHubAppConfig::new("tok"), mock_gh.clone());
+        let llm = LlmService::new(
+            Policy::from_preset(Preset::Balanced).llm.clone(),
+            MockLlm::new(&sample_briefing()),
+        );
+        let policy = Policy::from_preset(Preset::Balanced);
+        let pr_ref = PullRequestRef { repo: RepoRef::parse("acme/repo").expect("repo"), number: 7 };
+
+        let outcome =
+            run_pr_briefing(&adapter, &llm, &policy, &pr_ref, &BriefingOptions::default())
+                .await
+                .expect("briefing");
+        assert!(
+            matches!(outcome, BriefingOutcome::Posted { created: true, .. }),
+            "expected a new bot comment, got {outcome:?}"
+        );
+        let all = mock_gh.comments();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].2, planted, "human comment with the marker must stay untouched");
+        assert_eq!(all[1].2, quoted, "quoted marker must stay untouched");
+        assert!(
+            mock_gh.requests().iter().all(|(m, _)| *m != HttpMethod::Patch),
+            "no PATCH may target a human comment"
+        );
+    }
+
+    #[test]
+    fn non_openai_providers_never_default_to_the_openai_url() {
+        for kind in
+            [LlmProviderKind::AzureOpenai, LlmProviderKind::Bedrock, LlmProviderKind::Gemini]
+        {
+            assert_eq!(openai_compatible_base_url(kind, None), None, "{kind:?}");
+            assert_eq!(openai_compatible_base_url(kind, Some("  ")), None, "{kind:?}");
+            assert_eq!(
+                openai_compatible_base_url(kind, Some("https://proxy.example/v1")).as_deref(),
+                Some("https://proxy.example/v1")
+            );
+        }
+        assert_eq!(
+            openai_compatible_base_url(LlmProviderKind::Openai, None).as_deref(),
+            Some(DEFAULT_OPENAI_BASE_URL)
+        );
     }
 
     #[tokio::test]
