@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fogline_git::{
-    AttributionSource, LineAttribution, NoteAdapter, WalkOptions, walk_history,
+    AttributionSource, LineAttribution, NoteAdapter, WalkOptions, list_tracked_files, walk_history,
     walk_history_with_adapters,
 };
 use serde_json::Value;
@@ -399,4 +399,28 @@ fn mailmap_resolves_author_name_and_email_across_aliases() {
     assert_eq!(commits[1].author_email, "alice@example.com");
     assert_eq!(commits[2].author_name, "Alice Canonical");
     assert_eq!(commits[2].author_email, "alice@example.com");
+}
+
+#[test]
+fn list_tracked_files_excludes_untracked_and_ignored_files() {
+    let repo = TempRepo::new("tracked-files");
+    let p = &repo.path;
+    run_git(p, &["init", "-b", "main"]);
+    fs::write(p.join(".gitignore"), "target/\n*.local.rs\n").expect("write .gitignore");
+    fs::create_dir_all(p.join("src")).expect("create src");
+    fs::create_dir_all(p.join("target")).expect("create target");
+    fs::write(p.join("src/lib.rs"), "pub fn tracked() {}\n").expect("write tracked");
+    fs::write(p.join("src/scratch.rs"), "pub fn untracked() {}\n").expect("write untracked");
+    fs::write(p.join("src/dev.local.rs"), "pub fn ignored() {}\n").expect("write ignored");
+    fs::write(p.join("target/gen.rs"), "pub fn build_out() {}\n").expect("write build out");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(p.join("src/lib.rs"), p.join("src/link.rs"))
+        .expect("create symlink");
+    #[cfg(unix)]
+    run_git(p, &["add", ".gitignore", "src/lib.rs", "src/link.rs"]);
+    #[cfg(not(unix))]
+    run_git(p, &["add", ".gitignore", "src/lib.rs"]);
+
+    let tracked = list_tracked_files(p).expect("list tracked files");
+    assert_eq!(tracked, vec![".gitignore", "src/lib.rs"]);
 }

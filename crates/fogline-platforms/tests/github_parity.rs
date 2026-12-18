@@ -153,7 +153,7 @@ fn dispatch_mock_request(
         guard.next_comment_id += 1;
         let created = json!({
             "id": guard.next_comment_id,
-            "user": { "login": "fogline[bot]", "id": 99 },
+            "user": { "login": "fogline[bot]", "id": 99, "type": "Bot" },
             "body": payload["body"],
             "html_url": format!("https://github.com/acme/app/pull/42#issuecomment-{}", guard.next_comment_id)
         });

@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 
 use super::types::{
-    Answerer, BypassPolicy, CriticalityWeights, DataPolicy, DeploymentMode, DigestCadence,
-    GameMode, GamePolicy, GateCondition, GateMode, GateRule, LeaderboardMode, LlmPolicy,
-    LlmProvider, NotifyChannel, NotifyPolicy, Platform, Policy, Preset, QuestionType,
+    Answerer, BriefingPolicy, BypassPolicy, CriticalityWeights, DataPolicy, DeploymentMode,
+    DigestCadence, GameMode, GamePolicy, GateCondition, GateMode, GateRule, LeaderboardMode,
+    LlmPolicy, LlmProvider, NotifyChannel, NotifyPolicy, Platform, Policy, Preset, QuestionType,
     ScoringConfig, SelfCheckPolicy, StreakPolicy, VisibilityLevel, VisibilityPolicy, Weekday,
 };
 use crate::SignalKind;
@@ -49,6 +49,7 @@ impl Policy {
                 individual: VisibilityLevel::Private,
                 require_consent: true,
             },
+            briefing: BriefingPolicy::default(),
             selfcheck: SelfCheckPolicy {
                 questions: 3,
                 types: vec![
@@ -94,6 +95,7 @@ impl Policy {
         match preset {
             Preset::Balanced => {}
             Preset::Startup => {
+                base.briefing.min_changed_lines = 100;
                 base.selfcheck.questions = 2;
                 base.selfcheck.types = vec![QuestionType::Explain, QuestionType::SpotTheBug];
                 base.scoring.half_life_days = 60.0;
@@ -105,6 +107,7 @@ impl Policy {
                 base.data.retention_months = 6;
             }
             Preset::Regulated => {
+                base.briefing.min_changed_lines = 20;
                 base.selfcheck.questions = 4;
                 base.selfcheck.answerer = Answerer::Both;
                 base.selfcheck.time_box_seconds = Some(600);

@@ -17,7 +17,9 @@ categories = ["development-tools", "command-line-utilities"]
 [workspace.dependencies]
 fogline-core = { path = "crates/fogline-core", version = "0.1.0" }
 fogline-git = { path = "crates/fogline-git", version = "0.1.0" }
+fogline-llm = { path = "crates/fogline-llm", version = "0.1.0" }
 fogline-parse = { path = "crates/fogline-parse", version = "0.1.0" }
+fogline-platforms = { path = "crates/fogline-platforms", version = "0.1.0" }
 fogline-store = { path = "crates/fogline-store", version = "0.1.0" }
 clap = { version = "4", features = ["derive"] }
 schemars = "0.8"

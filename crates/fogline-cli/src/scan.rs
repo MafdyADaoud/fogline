@@ -10,8 +10,8 @@ use fogline_core::{
     CriticalityInputs, MemberSignals, ModuleInput, Policy, RepoScoreReport, Signal, SignalKind,
     evaluate_repo,
 };
-use fogline_git::{AttributionSource, CommitStats, WalkOptions, walk_history};
-use fogline_parse::{ModuleInfo, scan_modules};
+use fogline_git::{AttributionSource, CommitStats, WalkOptions, list_tracked_files, walk_history};
+use fogline_parse::{ModuleInfo, scan_modules, scan_modules_from_files};
 use fogline_store::{
     CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord, MemberRole, ModuleRecord,
     RepoRecord, ScanWriter, SignalRecord, SqliteStore,
@@ -89,6 +89,22 @@ struct ModuleAccum {
     commits: BTreeSet<String>,
 }
 
+/// Scan repository modules using Git's tracked file index when available, falling back to a
+/// filesystem walk for non-Git directories.
+///
+/// # Errors
+///
+/// Returns an error if module parsing fails.
+pub fn scan_repo_modules(repo_path: &Path) -> Result<Vec<ModuleInfo>> {
+    match list_tracked_files(repo_path) {
+        Ok(tracked) => scan_modules_from_files(repo_path, &tracked).with_context(|| {
+            format!("failed to parse tracked modules in `{}`", repo_path.display())
+        }),
+        Err(_) => scan_modules(repo_path)
+            .with_context(|| format!("failed to parse modules in `{}`", repo_path.display())),
+    }
+}
+
 /// Run a full local scan over `repo_path` for the last `months` months (`0` = full history).
 ///
 /// # Errors
@@ -114,8 +130,7 @@ pub fn run_scan_pipeline(
         Some(now_secs.saturating_sub(window_secs))
     };
 
-    let parsed_modules = scan_modules(repo_path)
-        .with_context(|| format!("failed to parse modules in `{}`", repo_path.display()))?;
+    let parsed_modules = scan_repo_modules(repo_path)?;
     let commits =
         walk_history(repo_path, &WalkOptions { rev: "HEAD".to_string(), since_unix_secs })
             .with_context(|| format!("failed to walk git history in `{}`", repo_path.display()))?;

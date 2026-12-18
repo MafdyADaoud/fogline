@@ -67,8 +67,18 @@ pub(crate) async fn upsert_marked_comment<T: HttpTransport>(
 ) -> Result<UpsertCommentOutcome, PlatformError> {
     let payload = json_body(&GhCommentBody { body })?;
     if !marker.is_empty() {
-        let existing = fetch_comments(transport, base_url, token, pr).await?;
-        if let Some(found) = existing.into_iter().find(|c| c.body.contains(marker)) {
+        let initial = format!(
+            "{}/repos/{}/issues/{}/comments?per_page=100",
+            trim_slash(base_url),
+            pr.repo,
+            pr.number
+        );
+        let existing: Vec<GhComment> = fetch_paginated(transport, &initial, token).await?;
+        // Only reuse a comment that a bot account wrote and that *starts* with the
+        // marker. The token can edit other people's comments, so matching any body
+        // that merely contains the marker would let a human quote (or an attacker
+        // plant) the marker and have their comment overwritten.
+        if let Some(found) = existing.into_iter().find(|c| is_own_marked_comment(c, marker)) {
             let url =
                 format!("{}/repos/{}/issues/comments/{}", trim_slash(base_url), pr.repo, found.id);
             let resp =
@@ -82,6 +92,11 @@ pub(crate) async fn upsert_marked_comment<T: HttpTransport>(
     let resp = send_json_req(transport, HttpMethod::Post, &url, token, Some(payload)).await?;
     let created: GhComment = parse_json(&resp)?;
     Ok(UpsertCommentOutcome { comment: created.into_domain(), created: true })
+}
+
+fn is_own_marked_comment(comment: &GhComment, marker: &str) -> bool {
+    comment.user.kind.as_deref() == Some("Bot")
+        && comment.body.as_deref().is_some_and(|b| b.trim_start().starts_with(marker))
 }
 
 pub(crate) async fn fetch_reviews<T: HttpTransport>(
@@ -282,6 +297,9 @@ pub(crate) struct GhUser {
     pub(crate) id: u64,
     #[serde(default)]
     pub(crate) email: Option<String>,
+    /// GitHub account type: `"User"`, `"Bot"` or `"Organization"`.
+    #[serde(rename = "type", default)]
+    pub(crate) kind: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
