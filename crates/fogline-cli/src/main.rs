@@ -2,9 +2,11 @@
 
 mod brief;
 mod glob;
+mod llm_env;
 mod map;
 mod policy_cmd;
 mod scan;
+mod selfcheck;
 
 use std::fs;
 use std::path::PathBuf;
@@ -84,9 +86,39 @@ enum Command {
         #[arg(long)]
         llm_base_url: Option<String>,
     },
-    /// Run the self-check for the current branch's changes (planned, P2-04).
-    #[command(hide = true)]
-    Check,
+    /// Run a private self-check for the current branch's changes via a signed one-time link.
+    Check {
+        /// Repository root path.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Git base ref for diffing (defaults to `HEAD~1`, falling back to `HEAD`).
+        #[arg(long, default_value = "HEAD~1")]
+        base: String,
+        /// Optional pull request number label.
+        #[arg(long)]
+        pr: Option<u64>,
+        /// Developer email address (defaults to `git config user.email`).
+        #[arg(long)]
+        member: Option<String>,
+        /// Local `SQLite` database path (defaults to `<path>/.fogline/fogline.db`).
+        #[arg(long)]
+        db: Option<PathBuf>,
+        /// Path to an explicit `.fogline.yml` policy file.
+        #[arg(long)]
+        policy: Option<PathBuf>,
+        /// Loopback port for the question page (`0` picks a free port).
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        /// Signed one-time link lifetime in seconds.
+        #[arg(long, default_value_t = 86_400)]
+        ttl_seconds: i64,
+        /// Override the LLM provider base URL.
+        #[arg(long)]
+        llm_base_url: Option<String>,
+        /// Print the signed one-time link and exit without starting the local server.
+        #[arg(long)]
+        link_only: bool,
+    },
     /// Validate or explain the team policy in `.fogline.yml`.
     Policy {
         #[command(subcommand)]
@@ -180,23 +212,7 @@ fn main() -> ExitCode {
                 }
             }
         }
-        Command::Policy { action } => match action {
-            PolicyAction::Validate { file } => match policy_cmd::run_validate(&file) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(err) => {
-                    eprintln!("error: {err:#}");
-                    ExitCode::FAILURE
-                }
-            },
-            PolicyAction::Explain { path, file } => match policy_cmd::run_explain(&file, &path) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(err) => {
-                    eprintln!("error: {err:#}");
-                    ExitCode::FAILURE
-                }
-            },
-            PolicyAction::Simulate { .. } => coming("fogline policy simulate", "P2-05"),
-        },
+        Command::Policy { action } => handle_policy(action),
         Command::Brief {
             path,
             pr,
@@ -207,29 +223,60 @@ fn main() -> ExitCode {
             dry_run,
             api_url,
             llm_base_url,
-        } => {
-            let args = brief::BriefCliArgs {
-                path,
-                pr,
-                repo,
-                mode,
-                policy_file: policy,
-                min_lines,
-                dry_run,
-                api_url,
-                llm_base_url,
-            };
-            match brief::run_brief_command(&args) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(err) => {
-                    eprintln!("error: {err:#}");
-                    ExitCode::FAILURE
-                }
-            }
-        }
-        Command::Check => coming("fogline check", "P2-04"),
+        } => exit_from(brief::run_brief_command(&brief::BriefCliArgs {
+            path,
+            pr,
+            repo,
+            mode,
+            policy_file: policy,
+            min_lines,
+            dry_run,
+            api_url,
+            llm_base_url,
+        })),
+        Command::Check {
+            path,
+            base,
+            pr,
+            member,
+            db,
+            policy,
+            port,
+            ttl_seconds,
+            llm_base_url,
+            link_only,
+        } => exit_from(selfcheck::run_check_command(&selfcheck::CheckCliArgs {
+            path,
+            base,
+            pr,
+            member,
+            db,
+            policy_file: policy,
+            port,
+            ttl_seconds,
+            llm_base_url,
+            link_only,
+        })),
         Command::Mcp { .. } => coming("fogline mcp", "P3-06"),
         Command::Hook { .. } => coming("fogline hook", "P4-01"),
+    }
+}
+
+fn handle_policy(action: PolicyAction) -> ExitCode {
+    match action {
+        PolicyAction::Validate { file } => exit_from(policy_cmd::run_validate(&file)),
+        PolicyAction::Explain { path, file } => exit_from(policy_cmd::run_explain(&file, &path)),
+        PolicyAction::Simulate { .. } => coming("fogline policy simulate", "P2-05"),
+    }
+}
+
+fn exit_from(result: anyhow::Result<()>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("error: {err:#}");
+            ExitCode::FAILURE
+        }
     }
 }
 
