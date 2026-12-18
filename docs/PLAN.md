@@ -425,7 +425,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
   - Eval sets of at least 30 examples for briefing, questions and grading; CI fails on a drop of more than 5 points
 - [x] **P2-03** PR briefing comment, updated in place on each push
   - One comment per PR, never duplicated; skips PRs below the size threshold
-- [ ] **P2-04** Self-check flow: question page, grading, signal, private result
+- [x] **P2-04** Self-check flow: question page, grading, signal, private result
   - Works without a Fogline account via a signed one-time link; answer never shown to anyone else
 - [ ] **P2-05** Merge gates via check runs: off, advisory, soft block, hard block; `/fogline bypass <reason>` command
   - Every bypass written to `audit_log`; gate decisions match `fogline policy simulate`

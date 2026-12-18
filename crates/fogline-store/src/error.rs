@@ -25,4 +25,8 @@ pub enum StoreError {
         /// Unexpected value.
         value: String,
     },
+
+    /// Encryption, key derivation, or decryption failure for sensitive columns.
+    #[error("encryption error: {0}")]
+    Crypto(String),
 }

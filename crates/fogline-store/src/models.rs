@@ -252,3 +252,146 @@ pub(crate) fn can_view_member_score(
         VisibilityLevel::Public => true,
     }
 }
+
+/// Lifecycle state of a stored self-check session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelfCheckStatus {
+    /// Waiting for the developer to open the one-time link and submit answers.
+    Pending,
+    /// Answers submitted, graded, encrypted at rest, and one-time link burned.
+    Completed,
+    /// Link expired before submission.
+    Expired,
+}
+
+impl SelfCheckStatus {
+    /// Stable lowercase representation stored in `SQLite`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Completed => "completed",
+            Self::Expired => "expired",
+        }
+    }
+
+    /// Parse the stored lowercase representation.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "pending" => Some(Self::Pending),
+            "completed" => Some(Self::Completed),
+            "expired" => Some(Self::Expired),
+            _ => None,
+        }
+    }
+}
+
+/// Input parameters for creating a pending self-check session (never stores source code).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewSelfCheck {
+    /// Unique self-check session ID.
+    pub id: String,
+    /// Owning repository ID.
+    pub repo_id: String,
+    /// Pull request or session reference string (for example `"pr:42"` or `"diff:HEAD~1"`).
+    pub pr_or_session_ref: String,
+    /// Target developer member ID.
+    pub member_id: String,
+    /// Module IDs covered by this self-check.
+    pub module_ids: Vec<String>,
+    /// JSON-encoded questions (and rubrics kept strictly server-side).
+    pub questions_json: String,
+    /// SHA-256 hex digest of the one-time link nonce (never the raw token).
+    pub token_nonce_hash: String,
+    /// Unix timestamp (seconds) after which the link expires.
+    pub token_expires_at: i64,
+    /// Creation timestamp (Unix seconds).
+    pub created_at: i64,
+}
+
+/// Graded self-check submission written atomically when consuming a one-time link.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SelfCheckSubmission {
+    /// Target self-check session ID.
+    pub self_check_id: String,
+    /// Expected SHA-256 hex digest of the presented one-time link nonce.
+    pub expected_nonce_hash: String,
+    /// Developer's answers as JSON (encrypted at rest before storage).
+    pub answers_json: String,
+    /// Grading feedback as JSON (encrypted at rest before storage).
+    pub feedback_json: String,
+    /// Mean normalized grade in `0.0..=1.0`.
+    pub grade: f64,
+    /// Elapsed time spent answering in seconds.
+    pub seconds_spent: u32,
+    /// Completion timestamp (Unix seconds).
+    pub completed_at: i64,
+}
+
+/// Pending prompt data loaded when verifying an unconsumed one-time link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfCheckPromptRecord {
+    /// Self-check session ID.
+    pub id: String,
+    /// Owning repository ID.
+    pub repo_id: String,
+    /// PR or session reference.
+    pub pr_or_session_ref: String,
+    /// Owner member ID.
+    pub member_id: String,
+    /// Covered module IDs.
+    pub module_ids: Vec<String>,
+    /// Stored questions JSON.
+    pub questions_json: String,
+    /// Current status (`Pending`).
+    pub status: SelfCheckStatus,
+    /// Expiry timestamp (Unix seconds).
+    pub token_expires_at: i64,
+    /// Creation timestamp (Unix seconds).
+    pub created_at: i64,
+}
+
+/// Owner-only decrypted self-check record returned exclusively to `self_check.member_id`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PrivateSelfCheckResult {
+    /// Self-check session ID.
+    pub id: String,
+    /// Owning repository ID.
+    pub repo_id: String,
+    /// PR or session reference.
+    pub pr_or_session_ref: String,
+    /// Owner member ID.
+    pub member_id: String,
+    /// Covered module IDs.
+    pub module_ids: Vec<String>,
+    /// Stored questions JSON.
+    pub questions_json: String,
+    /// Decrypted answers JSON (when completed).
+    pub answers_json: Option<String>,
+    /// Decrypted grading feedback JSON (when completed).
+    pub feedback_json: Option<String>,
+    /// Mean normalized grade in `0.0..=1.0` (when completed).
+    pub grade: Option<f64>,
+    /// Elapsed time in seconds (when completed).
+    pub seconds_spent: Option<u32>,
+    /// Current lifecycle status.
+    pub status: SelfCheckStatus,
+    /// Creation timestamp (Unix seconds).
+    pub created_at: i64,
+    /// Completion timestamp (Unix seconds, when completed).
+    pub completed_at: Option<i64>,
+}
+
+/// Non-sensitive completion status exposed for gates/UI (never contains answers, feedback, or
+/// grade).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfCheckPublicStatus {
+    /// Self-check session ID.
+    pub id: String,
+    /// Current lifecycle status.
+    pub status: SelfCheckStatus,
+    /// Completion timestamp (Unix seconds, when completed).
+    pub completed_at: Option<i64>,
+}

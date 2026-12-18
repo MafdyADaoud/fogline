@@ -18,6 +18,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
+base64 = "0.22"
 clap.workspace = true
 fogline-core.workspace = true
 fogline-git.workspace = true
@@ -25,10 +26,15 @@ fogline-llm.workspace = true
 fogline-parse.workspace = true
 fogline-platforms.workspace = true
 fogline-store.workspace = true
+hex = "0.4"
+hmac = "0.13"
+ring = "0.17"
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml_ng = "0.10"
-tokio = { version = "1", features = ["rt", "macros"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "sync", "time"] }
+url = "2"
 
 [lints]
 workspace = true

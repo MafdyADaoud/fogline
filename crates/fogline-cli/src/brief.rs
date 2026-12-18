@@ -9,13 +9,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::ValueEnum;
 use fogline_core::Policy;
-use fogline_core::policy::LlmProvider as LlmProviderKind;
-use fogline_llm::{
-    AnthropicConfig, AnthropicProvider, DEFAULT_ANTHROPIC_BASE_URL, DEFAULT_OPENAI_BASE_URL,
-    LlmCompletionRequest, LlmCompletionResponse, LlmError, LlmProvider, LlmService,
-    OpenAiCompatibleConfig, OpenAiCompatibleProvider, PrBriefingInput, PrBriefingOutput,
-    ProviderFuture,
-};
+use fogline_llm::{LlmProvider, LlmService, PrBriefingInput, PrBriefingOutput};
 use fogline_parse::ModuleInfo;
 use fogline_platforms::github::{
     GitHubActionAdapter, GitHubActionConfig, GitHubAppAdapter, GitHubAppConfig,
@@ -23,6 +17,7 @@ use fogline_platforms::github::{
 use fogline_platforms::{ChangedFile, CodePlatform, PullRequest, PullRequestRef, RepoRef};
 use serde::Deserialize;
 
+use crate::llm_env::{LazyEnvProvider, validate_provider_base_url};
 use crate::policy_cmd::{load_policy_file, load_repo_policy_or_default};
 use crate::scan::scan_repo_modules;
 
@@ -210,21 +205,15 @@ pub fn run_brief_command(args: &BriefCliArgs) -> Result<()> {
         ..BriefingOptions::default()
     };
 
-    if matches!(
-        policy.llm.provider,
-        LlmProviderKind::AzureOpenai | LlmProviderKind::Bedrock | LlmProviderKind::Gemini
-    ) && openai_compatible_base_url(policy.llm.provider, args.llm_base_url.as_deref()).is_none()
-    {
-        anyhow::bail!("{}", missing_base_url_message(policy.llm.provider));
-    }
+    validate_provider_base_url(policy.llm.provider, args.llm_base_url.as_deref())?;
 
     let llm = LlmService::new(
         policy.llm.clone(),
-        LazyEnvProvider {
-            kind: policy.llm.provider,
-            key_env: policy.llm.key_env.clone(),
-            base_url_override: args.llm_base_url.clone(),
-        },
+        LazyEnvProvider::from_policy(
+            policy.llm.provider,
+            &policy.llm.key_env,
+            args.llm_base_url.as_deref(),
+        ),
     );
 
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -460,100 +449,17 @@ fn read_event_pr_number(event_path: &Path) -> Result<u64> {
         .context("GitHub event payload is missing `pull_request.number`")
 }
 
-/// Defers reading the LLM API key until a completion is actually needed so PRs below the size
-/// threshold skip cleanly in CI without requiring secrets.
-struct LazyEnvProvider {
-    kind: LlmProviderKind,
-    key_env: String,
-    base_url_override: Option<String>,
-}
-
-impl LazyEnvProvider {
-    fn complete_inner(
-        &self,
-        req: LlmCompletionRequest,
-    ) -> ProviderFuture<'_, LlmCompletionResponse> {
-        let key_env = self.key_env.clone();
-        let base_override = self.base_url_override.clone();
-        let kind = self.kind;
-        Box::pin(async move {
-            match kind {
-                LlmProviderKind::Anthropic => {
-                    let key = read_api_key(&key_env)?;
-                    let mut cfg = AnthropicConfig::new(key)?.with_base_url(
-                        base_override.unwrap_or_else(|| DEFAULT_ANTHROPIC_BASE_URL.to_string()),
-                    );
-                    if cfg.base_url.trim().is_empty() {
-                        cfg.base_url = DEFAULT_ANTHROPIC_BASE_URL.to_string();
-                    }
-                    AnthropicProvider::new(cfg)?.complete(req).await
-                }
-                LlmProviderKind::Ollama => {
-                    let base =
-                        base_override.unwrap_or_else(|| "http://localhost:11434/v1".to_string());
-                    OpenAiCompatibleProvider::new(OpenAiCompatibleConfig::local_ollama(base))?
-                        .complete(req)
-                        .await
-                }
-                LlmProviderKind::Openai
-                | LlmProviderKind::AzureOpenai
-                | LlmProviderKind::Bedrock
-                | LlmProviderKind::Gemini => {
-                    let base = openai_compatible_base_url(kind, base_override.as_deref())
-                        .ok_or_else(|| LlmError::Transport(missing_base_url_message(kind)))?;
-                    let key = read_api_key(&key_env)?;
-                    let cfg = OpenAiCompatibleConfig::openai(key)?.with_base_url(base);
-                    OpenAiCompatibleProvider::new(cfg)?.complete(req).await
-                }
-            }
-        })
-    }
-}
-
-/// Base URL for providers spoken to through the OpenAI-compatible client.
-///
-/// Only the `openai` provider may fall back to `api.openai.com`. Azure, Bedrock and Gemini keys
-/// must never go to that URL by default, so those providers need an explicit `--llm-base-url`.
-fn openai_compatible_base_url(
-    kind: LlmProviderKind,
-    base_override: Option<&str>,
-) -> Option<String> {
-    match base_override.map(str::trim).filter(|u| !u.is_empty()) {
-        Some(url) => Some(url.to_string()),
-        None if kind == LlmProviderKind::Openai => Some(DEFAULT_OPENAI_BASE_URL.to_string()),
-        None => None,
-    }
-}
-
-fn missing_base_url_message(kind: LlmProviderKind) -> String {
-    format!(
-        "LLM provider {kind:?} needs --llm-base-url pointing at its OpenAI-compatible endpoint; \
-         refusing to send its API key to the default OpenAI URL"
-    )
-}
-
-fn read_api_key(env_name: &str) -> Result<String, LlmError> {
-    env::var(env_name).ok().filter(|v| !v.trim().is_empty()).ok_or(LlmError::MissingApiKey)
-}
-
-impl LlmProvider for LazyEnvProvider {
-    fn provider_kind(&self) -> LlmProviderKind {
-        self.kind
-    }
-
-    fn complete(&self, req: LlmCompletionRequest) -> ProviderFuture<'_, LlmCompletionResponse> {
-        self.complete_inner(req)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use fogline_core::policy::{BriefingLayer, PolicyLayer, PolicySource, Preset, resolve_policy};
-    use fogline_llm::LlmCompletionRequest;
+    use fogline_core::policy::{
+        BriefingLayer, LlmProvider as LlmProviderKind, PolicyLayer, PolicySource, Preset,
+        resolve_policy,
+    };
+    use fogline_llm::{LlmCompletionRequest, LlmCompletionResponse, ProviderFuture};
     use fogline_platforms::github::GitHubActionConfig;
     use fogline_platforms::transport::{
         HttpMethod, HttpRequest, HttpResponse, HttpTransport, TransportFuture,
@@ -851,24 +757,6 @@ mod tests {
         assert!(
             mock_gh.requests().iter().all(|(m, _)| *m != HttpMethod::Patch),
             "no PATCH may target a human comment"
-        );
-    }
-
-    #[test]
-    fn non_openai_providers_never_default_to_the_openai_url() {
-        for kind in
-            [LlmProviderKind::AzureOpenai, LlmProviderKind::Bedrock, LlmProviderKind::Gemini]
-        {
-            assert_eq!(openai_compatible_base_url(kind, None), None, "{kind:?}");
-            assert_eq!(openai_compatible_base_url(kind, Some("  ")), None, "{kind:?}");
-            assert_eq!(
-                openai_compatible_base_url(kind, Some("https://proxy.example/v1")).as_deref(),
-                Some("https://proxy.example/v1")
-            );
-        }
-        assert_eq!(
-            openai_compatible_base_url(LlmProviderKind::Openai, None).as_deref(),
-            Some(DEFAULT_OPENAI_BASE_URL)
         );
     }
 

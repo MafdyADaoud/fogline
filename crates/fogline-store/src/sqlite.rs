@@ -299,8 +299,13 @@ impl SqliteStore {
         Ok(visible)
     }
 
+    /// Access the underlying `SQLite` pool for sibling store modules.
+    pub(crate) const fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
     /// Count rows in a core table (`repos`, `members`, `modules`, `commits`, `signals`,
-    /// `comprehension_scores`).
+    /// `comprehension_scores`, `self_checks`).
     ///
     /// # Errors
     ///
@@ -313,6 +318,7 @@ impl SqliteStore {
             "commits" => "SELECT COUNT(*) AS cnt FROM commits",
             "signals" => "SELECT COUNT(*) AS cnt FROM signals",
             "comprehension_scores" => "SELECT COUNT(*) AS cnt FROM comprehension_scores",
+            "self_checks" => "SELECT COUNT(*) AS cnt FROM self_checks",
             other => {
                 return Err(StoreError::InvalidValue { field: "table", value: other.to_string() });
             }

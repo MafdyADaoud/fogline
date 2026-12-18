@@ -651,6 +651,7 @@ name = "fogline"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "clap",
  "fogline-core",
  "fogline-git",
@@ -658,10 +659,15 @@ dependencies = [
  "fogline-parse",
  "fogline-platforms",
  "fogline-store",
+ "hex",
+ "hmac",
+ "ring",
  "serde",
  "serde_json",
  "serde_yaml_ng",
+ "sha2",
  "tokio",
+ "url",
 ]
 
 [[package]]
@@ -747,8 +753,10 @@ dependencies = [
 name = "fogline-store"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "fogline-core",
  "libsqlite3-sys",
+ "ring",
  "serde",
  "serde_json",
  "sqlx",

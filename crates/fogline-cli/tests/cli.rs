@@ -265,17 +265,17 @@ fn help_lists_only_commands_that_work() {
     let out = Command::new(fogline_bin()).arg("--help").output().expect("run fogline --help");
     assert!(out.status.success());
     let help = String::from_utf8_lossy(&out.stdout);
-    for shown in ["scan", "map", "brief", "policy", "demo"] {
+    for shown in ["scan", "map", "brief", "check", "policy", "demo"] {
         assert!(help.contains(&format!("  {shown} ")), "`{shown}` missing from help: {help}");
     }
-    for hidden in ["check", "mcp", "hook"] {
+    for hidden in ["mcp", "hook"] {
         assert!(!help.contains(&format!("  {hidden} ")), "`{hidden}` should be hidden: {help}");
     }
 
     // Planned commands still answer with a clear message and exit code 2.
-    let check = Command::new(fogline_bin()).arg("check").output().expect("run check");
-    assert_eq!(check.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&check.stderr).contains("not implemented yet"));
+    let mcp = Command::new(fogline_bin()).arg("mcp").output().expect("run mcp");
+    assert_eq!(mcp.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&mcp.stderr).contains("not implemented yet"));
 }
 
 #[test]

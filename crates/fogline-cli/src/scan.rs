@@ -633,7 +633,7 @@ async fn persist_scan_async(
 
 /// Stable repository ID: the folder name for readability plus a hash of the canonical
 /// root path, so two different repos that share a folder name (`api`) never collide.
-fn repo_id_for(repo_name: &str, canonical_root: &str) -> String {
+pub(crate) fn repo_id_for(repo_name: &str, canonical_root: &str) -> String {
     format!("repo:{repo_name}:{:016x}", fnv1a64(canonical_root.as_bytes()))
 }
 
