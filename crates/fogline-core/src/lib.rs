@@ -28,7 +28,8 @@ pub use gate::{
 pub use policy::{
     CriticalityWeights, OrgFloor, Policy, PolicyError, PolicyLayer, PolicySource, Preset,
     QuietHoursLayer, QuietHoursPolicy, ResolvedPolicy, ScoringConfig, ScoringPolicy,
-    VisibilityLevel, XpPolicy, policy_json_schema, policy_layer_json_schema, resolve_policy,
+    VisibilityLevel, XpPolicy, org_floor_json_schema, policy_json_schema, policy_layer_json_schema,
+    resolve_policy,
 };
 pub use score::{
     CriticalityInputs, MemberSignals, ModuleInput, ModuleScoreReport, RepoScoreReport,

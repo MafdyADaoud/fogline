@@ -12,7 +12,7 @@ mod types;
 #[cfg(test)]
 mod tests;
 
-use schemars::{JsonSchema, schema::RootSchema, schema_for};
+use schemars::{JsonSchema, Schema, schema_for};
 use serde::{Deserialize, Serialize};
 
 pub use floor::{OrgFloor, PolicyError};
@@ -62,12 +62,18 @@ impl Default for ScoringPolicy {
 
 /// Generate the JSON Schema for `.fogline.yml` and sparse policy layers ([`PolicyLayer`]).
 #[must_use]
-pub fn policy_layer_json_schema() -> RootSchema {
+pub fn policy_layer_json_schema() -> Schema {
     schema_for!(PolicyLayer)
 }
 
 /// Generate the JSON Schema for a fully resolved [`Policy`].
 #[must_use]
-pub fn policy_json_schema() -> RootSchema {
+pub fn policy_json_schema() -> Schema {
     schema_for!(Policy)
+}
+
+/// Generate the JSON Schema for organization policy floors ([`OrgFloor`]).
+#[must_use]
+pub fn org_floor_json_schema() -> Schema {
+    schema_for!(OrgFloor)
 }
