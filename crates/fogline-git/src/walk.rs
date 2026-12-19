@@ -8,7 +8,10 @@ use gix::object::tree::diff::{Action, Change};
 use serde::{Deserialize, Serialize};
 
 use crate::error::GitError;
-use crate::notes::{GitAiNoteAdapter, LineAttribution, NoteAdapter};
+use crate::notes::{
+    FileLineRanges, GitAiNoteAdapter, LineAttribution, NoteAdapter, count_intersection,
+    merge_intervals, subtract_intervals,
+};
 use crate::trailers::parse_ai_coauthor;
 
 /// How a commit's AI vs human authorship was determined (in priority order).
@@ -221,6 +224,8 @@ struct RawFileDiff {
     path: String,
     added: u64,
     deleted: u64,
+    /// Sorted, non-overlapping 1-based inclusive new-file line ranges added in this commit.
+    added_ranges: Vec<(u64, u64)>,
 }
 
 fn attribute_files(
@@ -231,11 +236,15 @@ fn attribute_files(
     extra_adapters: &[&dyn NoteAdapter],
 ) -> (Vec<FileStat>, AttributionSource, Option<String>) {
     if let Some(body) = note_body {
-        if let Some(map) = git_ai.parse(body) {
-            let stats = apply_note_map(raw_files, &map);
+        if let Some(ranges_map) = git_ai.parse_ranges(body) {
+            let stats = apply_note_ranges(raw_files, &ranges_map);
             return (stats, AttributionSource::GitAi, None);
         }
         for adapter in extra_adapters {
+            if let Some(ranges_map) = adapter.parse_ranges(body) {
+                let stats = apply_note_ranges(raw_files, &ranges_map);
+                return (stats, AttributionSource::NoteAdapter, None);
+            }
             if let Some(map) = adapter.parse(body) {
                 let stats = apply_note_map(raw_files, &map);
                 return (stats, AttributionSource::NoteAdapter, None);
@@ -270,6 +279,38 @@ fn attribute_files(
         })
         .collect();
     (stats, AttributionSource::None, None)
+}
+
+fn apply_note_ranges(
+    raw_files: Vec<RawFileDiff>,
+    map: &BTreeMap<String, FileLineRanges>,
+) -> Vec<FileStat> {
+    raw_files
+        .into_iter()
+        .map(|f| {
+            let (ai, human) = match map.get(&f.path) {
+                Some(ranges) => {
+                    let ai_merged = merge_intervals(ranges.ai_ranges.clone());
+                    let human_merged = merge_intervals(ranges.human_ranges.clone());
+                    // AI takes precedence if a line appears in both AI and human ranges.
+                    let human_only = subtract_intervals(&human_merged, &ai_merged);
+                    let ai_count = count_intersection(&f.added_ranges, &ai_merged);
+                    let human_count = count_intersection(&f.added_ranges, &human_only);
+                    (ai_count, human_count)
+                }
+                None => (0, 0),
+            };
+            let unknown = f.added.saturating_sub(ai + human);
+            FileStat {
+                path: f.path,
+                lines_added: f.added,
+                lines_deleted: f.deleted,
+                ai_lines: ai,
+                human_lines: human,
+                unknown_lines: unknown,
+            }
+        })
+        .collect()
 }
 
 fn apply_note_map(
@@ -356,10 +397,12 @@ fn diff_commit_files(
                     if entry_mode.is_blob() {
                         let bytes = read_blob_bytes(repo, id.detach())?;
                         let added = count_text_lines(&bytes);
+                        let added_ranges = if added > 0 { vec![(1, added)] } else { Vec::new() };
                         diffs.push(RawFileDiff {
                             path: location.to_str_lossy().into_owned(),
                             added,
                             deleted: 0,
+                            added_ranges,
                         });
                     }
                 }
@@ -371,6 +414,7 @@ fn diff_commit_files(
                             path: location.to_str_lossy().into_owned(),
                             added: 0,
                             deleted,
+                            added_ranges: Vec::new(),
                         });
                     }
                 }
@@ -378,11 +422,13 @@ fn diff_commit_files(
                     if entry_mode.is_blob() {
                         let old_bytes = read_blob_bytes(repo, previous_id.detach())?;
                         let new_bytes = read_blob_bytes(repo, id.detach())?;
-                        let (added, deleted) = diff_blob_lines(&old_bytes, &new_bytes);
+                        let (added, deleted, added_ranges) =
+                            diff_blob_lines(&old_bytes, &new_bytes);
                         diffs.push(RawFileDiff {
                             path: location.to_str_lossy().into_owned(),
                             added,
                             deleted,
+                            added_ranges,
                         });
                     }
                 }
@@ -390,11 +436,13 @@ fn diff_commit_files(
                     if entry_mode.is_blob() {
                         let old_bytes = read_blob_bytes(repo, source_id.detach())?;
                         let new_bytes = read_blob_bytes(repo, id.detach())?;
-                        let (added, deleted) = diff_blob_lines(&old_bytes, &new_bytes);
+                        let (added, deleted, added_ranges) =
+                            diff_blob_lines(&old_bytes, &new_bytes);
                         diffs.push(RawFileDiff {
                             path: location.to_str_lossy().into_owned(),
                             added,
                             deleted,
+                            added_ranges,
                         });
                     }
                 }
@@ -427,12 +475,92 @@ fn count_text_lines(bytes: &[u8]) -> u64 {
     if bytes.last() == Some(&b'\n') { newlines } else { newlines + 1 }
 }
 
-fn diff_blob_lines(old: &[u8], new: &[u8]) -> (u64, u64) {
+fn diff_blob_lines(old: &[u8], new: &[u8]) -> (u64, u64, Vec<(u64, u64)>) {
     if is_binary(old) || is_binary(new) {
-        return (0, 0);
+        return (0, 0, Vec::new());
     }
     let input = gix::diff::blob::InternedInput::new(old, new);
     let diff =
         gix::diff::blob::diff_with_slider_heuristics(gix::diff::blob::Algorithm::Histogram, &input);
-    (u64::from(diff.count_additions()), u64::from(diff.count_removals()))
+    let added_ranges = diff
+        .hunks()
+        .filter(|h| !h.after.is_empty())
+        .map(|h| (u64::from(h.after.start) + 1, u64::from(h.after.end)))
+        .collect();
+    (u64::from(diff.count_additions()), u64::from(diff.count_removals()), added_ranges)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diff_blob_lines_reports_one_based_added_hunk_ranges() {
+        let old = b"line 1\nline 2\nline 3\nline 4\nline 5\n";
+        let new = b"line 1\nchanged 2\nline 3\nchanged 4\ninserted 4b\nline 5\n";
+        let (added, deleted, ranges) = diff_blob_lines(old, new);
+        assert_eq!(added, 3);
+        assert_eq!(deleted, 2);
+        assert_eq!(ranges, vec![(2, 2), (4, 5)]);
+    }
+
+    #[test]
+    fn diff_blob_lines_deletion_only_has_empty_added_ranges() {
+        let old = b"a\nb\nc\nd\n";
+        let new = b"a\nd\n";
+        let (added, deleted, ranges) = diff_blob_lines(old, new);
+        assert_eq!(added, 0);
+        assert_eq!(deleted, 2);
+        assert_eq!(ranges, Vec::<(u64, u64)>::new());
+    }
+
+    #[test]
+    fn apply_note_ranges_intersects_only_added_lines_with_ai_precedence() {
+        let raw = vec![RawFileDiff {
+            path: "src/app.rs".to_string(),
+            added: 5,
+            deleted: 0,
+            added_ranges: vec![(10, 14)],
+        }];
+        let map = BTreeMap::from([(
+            "src/app.rs".to_string(),
+            FileLineRanges {
+                ai_ranges: vec![(1, 11)],
+                // Overlaps AI on line 11 (AI wins), covers 13-14 (human); 12 stays unknown.
+                human_ranges: vec![(11, 11), (13, 14), (13, 14)],
+            },
+        )]);
+
+        let stats = apply_note_ranges(raw, &map);
+        assert_eq!(
+            stats,
+            vec![FileStat {
+                path: "src/app.rs".to_string(),
+                lines_added: 5,
+                lines_deleted: 0,
+                ai_lines: 2,
+                human_lines: 2,
+                unknown_lines: 1,
+            }]
+        );
+    }
+
+    #[test]
+    fn apply_note_ranges_credits_zero_ai_when_edit_is_outside_ai_ranges() {
+        let raw = vec![RawFileDiff {
+            path: "src/big.rs".to_string(),
+            added: 2,
+            deleted: 2,
+            added_ranges: vec![(50, 51)],
+        }];
+        let map = BTreeMap::from([(
+            "src/big.rs".to_string(),
+            FileLineRanges { ai_ranges: vec![(1, 49), (52, 100)], human_ranges: Vec::new() },
+        )]);
+
+        let stats = apply_note_ranges(raw, &map);
+        assert_eq!(stats[0].ai_lines, 0);
+        assert_eq!(stats[0].human_lines, 0);
+        assert_eq!(stats[0].unknown_lines, 2);
+    }
 }
