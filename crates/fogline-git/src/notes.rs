@@ -297,7 +297,11 @@ pub(crate) fn count_intersection(a: &[(u64, u64)], b: &[(u64, u64)]) -> u64 {
 
 /// Count total lines covered by a slice of non-overlapping inclusive intervals.
 pub(crate) fn count_intervals(intervals: &[(u64, u64)]) -> u64 {
-    intervals.iter().fold(0_u64, |acc, &(s, e)| acc.saturating_add((e - s).saturating_add(1)))
+    // Inverted ranges from a custom adapter count as empty instead of underflowing.
+    intervals
+        .iter()
+        .filter(|&&(s, e)| s <= e)
+        .fold(0_u64, |acc, &(s, e)| acc.saturating_add((e - s).saturating_add(1)))
 }
 
 #[cfg(test)]
@@ -384,5 +388,6 @@ h_alice 1-8
         assert_eq!(count_intersection(&[(1, 5), (10, 15)], &[(4, 11), (15, 20)]), 5);
         assert_eq!(count_intersection(&[(1, 5)], &[(6, 10)]), 0);
         assert_eq!(count_intersection(&[(1, 5)], &[(0, 0)]), 0);
+        assert_eq!(count_intervals(&[(1, 3), (9, 2), (5, 5)]), 4);
     }
 }
