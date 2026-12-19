@@ -452,5 +452,5 @@ async fn module_churn_and_recorded_signals_feed_recomputes() {
     assert_eq!(recorded.len(), 1, "history signals (git:) are rebuilt by scans, not read back");
     assert_eq!(recorded[0].kind, SignalKind::ExplainBack);
     assert_eq!(recorded[0].member_id, bob_id);
-    assert!(store.list_signals_outside_history("other-repo").await.expect("list").is_empty());
+    assert_eq!(store.list_signals_outside_history("other-repo").await.expect("list").len(), 0);
 }
