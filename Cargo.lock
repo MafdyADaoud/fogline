@@ -656,6 +656,7 @@ dependencies = [
  "fogline-core",
  "fogline-git",
  "fogline-llm",
+ "fogline-mcp",
  "fogline-parse",
  "fogline-platforms",
  "fogline-store",
@@ -711,7 +712,19 @@ dependencies = [
 name = "fogline-mcp"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "fogline-core",
+ "fogline-parse",
+ "fogline-store",
+ "hex",
+ "hmac",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "url",
 ]
 
 [[package]]

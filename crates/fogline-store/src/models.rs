@@ -431,3 +431,139 @@ pub struct AuditLogRecord {
     /// Event timestamp in Unix seconds (UTC).
     pub at: i64,
 }
+
+/// Raw stored row from the `knowledge` table (`text_encrypted` is AES-256-GCM ciphertext).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeRecord {
+    /// Unique knowledge entry ID.
+    pub id: String,
+    /// Owning repository ID.
+    pub repo_id: String,
+    /// Associated module ID.
+    pub module_id: String,
+    /// Author member ID.
+    pub member_id: String,
+    /// Entry kind (for example `"explain_back"`, `"decision"`, `"review_answer"`).
+    pub kind: String,
+    /// AES-256-GCM encrypted entry text.
+    pub text_encrypted: String,
+    /// Author-chosen visibility ceiling for this entry.
+    pub visibility: VisibilityLevel,
+    /// Creation timestamp in Unix seconds (UTC).
+    pub created_at: i64,
+}
+
+/// Input parameters for recording a new knowledge entry (encrypted at rest before storage).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewKnowledgeEntry {
+    /// Unique knowledge entry ID.
+    pub id: String,
+    /// Owning repository ID.
+    pub repo_id: String,
+    /// Associated module ID.
+    pub module_id: String,
+    /// Author member ID.
+    pub member_id: String,
+    /// Entry kind (for example `"explain_back"`, `"decision"`, `"review_answer"`).
+    pub kind: String,
+    /// Plaintext body to encrypt at rest. Never store source code unless `data.store_snippets` is
+    /// `true`.
+    pub text: String,
+    /// Author-chosen visibility ceiling for this entry (default: [`VisibilityLevel::Private`]).
+    pub visibility: VisibilityLevel,
+    /// Creation timestamp in Unix seconds (UTC).
+    pub created_at: i64,
+}
+
+/// Decrypted knowledge entry authorized for a viewer by
+/// [`crate::SqliteStore::search_visible_knowledge`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VisibleKnowledgeEntry {
+    /// Unique knowledge entry ID.
+    pub id: String,
+    /// Owning repository ID.
+    pub repo_id: String,
+    /// Associated module ID.
+    pub module_id: String,
+    /// Repository-relative module root path.
+    pub module_path: String,
+    /// Author member ID.
+    pub member_id: String,
+    /// Entry kind.
+    pub kind: String,
+    /// Decrypted text body.
+    pub text: String,
+    /// Author-chosen visibility ceiling for this entry.
+    pub visibility: VisibilityLevel,
+    /// Creation timestamp in Unix seconds (UTC).
+    pub created_at: i64,
+}
+
+/// Aggregate-only module statistics (contains no member IDs, names, emails, or individual scores).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModuleAggregateStats {
+    /// Module ID.
+    pub module_id: String,
+    /// Repository-relative module root path.
+    pub root_path: String,
+    /// Short module name.
+    pub name: String,
+    /// Primary language label.
+    pub language: String,
+    /// Source line count.
+    pub line_count: u64,
+    /// Cross-module import fan-in.
+    pub fan_in: u32,
+    /// Normalized criticality in `0.0..=1.0`.
+    pub criticality: f64,
+    /// Number of members with comprehension score `>= expert_threshold`.
+    pub expert_count: u32,
+    /// Highest comprehension score on this module (`0.0` when no scores exist).
+    pub best_score: f64,
+    /// Repository-level AI line share (`0.0..=1.0`; `0.0` if no commits are stored).
+    pub ai_share: f64,
+}
+
+/// Decide whether `viewer` may read a knowledge entry owned by `owner_id`.
+///
+/// The owner always sees their own entry. For any other viewer, **both** the entry's own
+/// visibility AND the resolved policy visibility must permit `viewer` (and neither may be
+/// `private`), and the owner's personal consent must allow it.
+pub(crate) fn can_view_knowledge(
+    viewer: &ViewerContext,
+    owner_id: &str,
+    owner_consent: MemberConsent,
+    entry_visibility: VisibilityLevel,
+    policy_visibility: VisibilityLevel,
+) -> bool {
+    if viewer.member_id == owner_id {
+        return true;
+    }
+    if entry_visibility == VisibilityLevel::Private || policy_visibility == VisibilityLevel::Private
+    {
+        return false;
+    }
+    can_view_member_score(viewer, owner_id, owner_consent, entry_visibility)
+        && can_view_member_score(viewer, owner_id, owner_consent, policy_visibility)
+}
+
+/// Stable lowercase representation of [`VisibilityLevel`] stored in `SQLite`.
+pub(crate) const fn visibility_as_str(level: VisibilityLevel) -> &'static str {
+    match level {
+        VisibilityLevel::Private => "private",
+        VisibilityLevel::Lead => "lead",
+        VisibilityLevel::Team => "team",
+        VisibilityLevel::Public => "public",
+    }
+}
+
+/// Parse a stored lowercase [`VisibilityLevel`].
+pub(crate) fn parse_visibility(value: &str) -> Option<VisibilityLevel> {
+    match value {
+        "private" => Some(VisibilityLevel::Private),
+        "lead" => Some(VisibilityLevel::Lead),
+        "team" => Some(VisibilityLevel::Team),
+        "public" => Some(VisibilityLevel::Public),
+        _ => None,
+    }
+}

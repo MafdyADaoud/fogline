@@ -265,17 +265,31 @@ fn help_lists_only_commands_that_work() {
     let out = Command::new(fogline_bin()).arg("--help").output().expect("run fogline --help");
     assert!(out.status.success());
     let help = String::from_utf8_lossy(&out.stdout);
-    for shown in ["scan", "map", "profile", "brief", "check", "gate", "digest", "policy", "demo"] {
+    for shown in
+        ["scan", "map", "profile", "brief", "check", "gate", "digest", "policy", "mcp", "demo"]
+    {
         assert!(help.contains(&format!("  {shown} ")), "`{shown}` missing from help: {help}");
     }
-    for hidden in ["mcp", "hook"] {
-        assert!(!help.contains(&format!("  {hidden} ")), "`{hidden}` should be hidden: {help}");
-    }
+    assert!(!help.contains("  hook "), "`hook` should be hidden: {help}");
 
     // Planned commands still answer with a clear message and exit code 2.
-    let mcp = Command::new(fogline_bin()).arg("mcp").output().expect("run mcp");
-    assert_eq!(mcp.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&mcp.stderr).contains("not implemented yet"));
+    let hook =
+        Command::new(fogline_bin()).args(["hook", "claude-code"]).output().expect("run hook");
+    assert_eq!(hook.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&hook.stderr).contains("not implemented yet"));
+
+    // Streamable HTTP MCP refuses to start without an OAuth secret.
+    let mcp_http = Command::new(fogline_bin())
+        .args(["mcp", "--http"])
+        .env_remove("FOGLINE_MCP_OAUTH_SECRET")
+        .output()
+        .expect("run mcp --http without secret");
+    assert!(!mcp_http.status.success());
+    assert!(
+        String::from_utf8_lossy(&mcp_http.stderr).contains("FOGLINE_MCP_OAUTH_SECRET"),
+        "stderr: {}",
+        String::from_utf8_lossy(&mcp_http.stderr)
+    );
 }
 
 #[test]
