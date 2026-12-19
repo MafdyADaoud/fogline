@@ -6,6 +6,8 @@ pub mod service;
 pub mod token;
 
 #[cfg(test)]
+mod rescan_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::BTreeSet;

@@ -138,6 +138,23 @@ pub struct CommitRecord {
     pub attribution_source: String,
 }
 
+/// Lines one commit changed in one module (added plus deleted), written by `fogline scan`.
+///
+/// Used to apply change decay outside a scan. Counts only; never source code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModuleChurnRecord {
+    /// Module the lines belong to.
+    pub module_id: String,
+    /// Commit SHA hex digest.
+    pub sha: String,
+    /// Commit author's member ID, if resolved.
+    pub author_member_id: Option<String>,
+    /// Commit timestamp in Unix seconds.
+    pub committed_at: i64,
+    /// Lines added plus lines deleted in the module by this commit.
+    pub churn: u64,
+}
+
 /// Append-only signal row.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SignalRecord {
