@@ -144,15 +144,19 @@ pub(crate) async fn generate_teach_back(
 ///
 /// Uses `llm` when configured (answers framed as `<untrusted_data>` inside `fogline-llm`), and
 /// otherwise applies a deterministic offline rubric scorer that ignores prompt injections.
+///
+/// The third value is `true` only when every answer was graded by the LLM. The offline scorer
+/// matches generic keywords, so its grade is practice feedback and must not become a signal.
 pub(crate) async fn grade_teach_back(
     llm: Option<&Arc<dyn LlmProvider>>,
     llm_policy: &LlmPolicy,
     language: &str,
     questions: &[SelfCheckQuestion],
     answers: &[String],
-) -> (Vec<GradedTeachBackItem>, f64) {
+) -> (Vec<GradedTeachBackItem>, f64, bool) {
     let mut items = Vec::with_capacity(questions.len());
     let mut sum = 0.0_f64;
+    let mut all_llm = true;
 
     for (q, answer) in questions.iter().zip(answers.iter()) {
         let item = if let Some(provider) = llm {
@@ -164,16 +168,19 @@ pub(crate) async fn grade_teach_back(
                 answer: answer.clone(),
                 language: language.to_string(),
             };
-            match svc.grade_answer(&input).await {
-                Ok(out) => GradedTeachBackItem {
+            if let Ok(out) = svc.grade_answer(&input).await {
+                GradedTeachBackItem {
                     prompt: q.prompt.clone(),
                     grade: out.grade.clamp(0.0, 1.0),
                     feedback: out.feedback,
                     missing_points: out.missing_points,
-                },
-                Err(_) => offline_grade_answer(q, answer),
+                }
+            } else {
+                all_llm = false;
+                offline_grade_answer(q, answer)
             }
         } else {
+            all_llm = false;
             offline_grade_answer(q, answer)
         };
         sum += item.grade;
@@ -182,7 +189,8 @@ pub(crate) async fn grade_teach_back(
 
     #[allow(clippy::cast_precision_loss)]
     let mean = if items.is_empty() { 0.0 } else { (sum / items.len() as f64).clamp(0.0, 1.0) };
-    (items, mean)
+    let llm_graded = all_llm && !items.is_empty();
+    (items, mean, llm_graded)
 }
 
 /// Render the public (rubric-free) question payloads returned when awaiting inline answers.

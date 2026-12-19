@@ -377,7 +377,7 @@ impl McpServerState {
         }
 
         let language = &self.policy.policy.selfcheck.language;
-        let (graded, mean_grade) = grade_teach_back(
+        let (graded, mean_grade, llm_graded) = grade_teach_back(
             self.llm.as_ref(),
             &self.policy.policy.llm,
             language,
@@ -389,7 +389,10 @@ impl McpServerState {
         let now_secs = current_unix_secs();
         let mut any_recorded = false;
         let mut updated_modules = Vec::new();
-        for module in &prepared.modules {
+        // Offline keyword grades are practice feedback only: recording them would let anyone
+        // raise their own score by answering with the rubric's generic keywords.
+        let record_modules: &[ModuleSummary] = if llm_graded { &prepared.modules } else { &[] };
+        for module in record_modules {
             let source_ref = format!("mcp:teach_back:{}:{}", prepared.session.id, module.module_id);
             let evidence_json = serde_json::to_string(&json!({
                 "teach_back_id": prepared.session.id,
@@ -437,6 +440,7 @@ impl McpServerState {
             "session_id": prepared.session_label,
             "walkthrough": prepared.session.walkthrough,
             "grade": round4(mean_grade),
+            "graded_by": if llm_graded { "llm" } else { "offline" },
             "feedback": feedback_json,
             "signal_recorded": any_recorded,
             "updated_modules": updated_modules,
@@ -507,7 +511,10 @@ impl McpServerState {
             )
             .await?;
 
-        let source_ref = format!("mcp:decision:{entry_id}");
+        // One decision signal per member, module and UTC day: every decision is stored and
+        // searchable, but recording ten one-line decisions must not make someone an expert.
+        let day = now_secs.div_euclid(SECONDS_PER_DAY_I64);
+        let source_ref = format!("mcp:decision:{}:{}:{day}", module.module_id, viewer.member_id);
         let evidence_json = serde_json::to_string(&json!({
             "knowledge_id": entry_id,
             "module_id": module.module_id,

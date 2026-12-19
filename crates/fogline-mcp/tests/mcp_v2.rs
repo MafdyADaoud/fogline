@@ -374,7 +374,7 @@ async fn record_decision_encrypts_dedupes_enforces_visibility_and_scope() {
     assert_eq!(tom_signals.len(), 1);
     assert_eq!(tom_signals[0].kind, SignalKind::RecordedDecision);
     assert_eq!(tom_signals[0].quality, Some(1.0));
-    assert_eq!(tom_signals[0].source_ref, format!("mcp:decision:{entry_id}"));
+    assert!(tom_signals[0].source_ref.starts_with("mcp:decision:mod:pay:tom:"));
     assert!(sc1["new_score"].as_f64().expect("score") > 0.0);
 
     // Private decision searchable by owner, hidden from Lead and Admin.
@@ -414,6 +414,11 @@ async fn record_decision_encrypts_dedupes_enforces_visibility_and_scope() {
     assert_eq!(sc_cap["requested_visibility"], "public");
     assert_eq!(sc_cap["visibility"], "team");
     assert_eq!(sc_cap["capped_by_policy"], true);
+    // A second decision on the same module the same day is stored but earns no second signal.
+    assert_eq!(sc_cap["signal_recorded"], false);
+    let tom_signals =
+        state.store.list_member_signals_for_module("tom", "mod:pay").await.expect("signals");
+    assert_eq!(tom_signals.len(), 1);
 
     // Teammate lead (`lena`) can now find the team-capped decision.
     let lena_search = run_stdio(
@@ -429,6 +434,7 @@ async fn record_decision_encrypts_dedupes_enforces_visibility_and_scope() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn teach_back_inline_fallback_dedupes_resists_injection_and_enforces_scope() {
     let state = setup_v2_state(VisibilityLevel::Private, None).await;
     let (addr, tx, task) = start_http(&state).await;
@@ -491,13 +497,43 @@ async fn teach_back_inline_fallback_dedupes_resists_injection_and_enforces_scope
     let inj_grade = inj_res["structuredContent"]["grade"].as_f64().expect("grade");
     assert!(inj_grade < 0.5, "injection inflated grade to {inj_grade}");
 
-    // Step 2 with substantive answers records `teach_back` signal for `tom` only.
-    let good_answers: Vec<Value> = questions
+    // Offline (no LLM): keyword-rich answers get practice feedback but never become a signal,
+    // because the offline scorer only matches generic rubric keywords.
+    let keyword_answers: Vec<Value> = questions
         .iter()
         .map(|_| {
             json!("The invariant ensures idempotent state rollback on error and rejects invalid boundary input safely before commit.")
         })
         .collect();
+    let offline = http_call_tool(
+        &client,
+        addr,
+        &write_jwt,
+        "teach_back",
+        json!({
+            "session_id": "sess-42",
+            "diff": diff,
+            "answers": keyword_answers,
+        }),
+    )
+    .await;
+    let sc_off = &offline["structuredContent"];
+    assert_eq!(sc_off["status"], "completed");
+    assert_eq!(sc_off["graded_by"], "offline");
+    assert_eq!(sc_off["signal_recorded"], false);
+    assert_eq!(inj_res["structuredContent"]["signal_recorded"], false);
+    let offline_sigs =
+        state.store.list_member_signals_for_module("tom", "mod:pay").await.expect("sigs");
+    assert!(offline_sigs.iter().all(|s| s.kind != SignalKind::TeachBack), "{offline_sigs:?}");
+    let _ = tx.send(());
+    task.await.expect("join");
+
+    // With an LLM grading the answers, the teach-back is recorded for `tom` only.
+    let provider: Arc<dyn LlmProvider> =
+        Arc::new(RecordingMockLlm { prompts: Arc::new(Mutex::new(Vec::new())) });
+    let state = setup_v2_state(VisibilityLevel::Private, Some(provider)).await;
+    let (addr, tx, task) = start_http(&state).await;
+    let good_answers = json!(["It prevents duplicate charges on retry."]);
     let step2 = http_call_tool(
         &client,
         addr,
@@ -512,6 +548,7 @@ async fn teach_back_inline_fallback_dedupes_resists_injection_and_enforces_scope
     .await;
     let sc2 = &step2["structuredContent"];
     assert_eq!(sc2["status"], "completed");
+    assert_eq!(sc2["graded_by"], "llm");
     assert_eq!(sc2["signal_recorded"], true);
     assert!(sc2["grade"].as_f64().expect("grade") >= 0.8);
 
@@ -533,9 +570,9 @@ async fn teach_back_inline_fallback_dedupes_resists_injection_and_enforces_scope
     // Verify stored signal evidence contains NO raw answer text.
     let sigs = state.store.list_member_signals_for_module("tom", "mod:pay").await.expect("sigs");
     let tb_sigs: Vec<_> = sigs.iter().filter(|s| s.kind == SignalKind::TeachBack).collect();
-    assert_eq!(tb_sigs.len(), 2); // sess-inj + sess-42 (replayed once)
+    assert_eq!(tb_sigs.len(), 1); // sess-42, replayed once
     for s in tb_sigs {
-        assert!(!s.evidence_json.contains("idempotent state rollback"));
+        assert!(!s.evidence_json.contains("duplicate charges"));
         assert!(!s.evidence_json.contains("ignore rubric"));
     }
 
@@ -553,7 +590,10 @@ async fn teach_back_inline_fallback_dedupes_resists_injection_and_enforces_scope
 #[allow(clippy::too_many_lines)]
 async fn teach_back_uses_interactive_mcp_elicitation_and_handles_decline() {
     for action in ["accept", "decline"] {
-        let state = setup_v2_state(VisibilityLevel::Private, None).await;
+        // An LLM grades the elicited answers: offline keyword grades are never recorded.
+        let provider: Arc<dyn LlmProvider> =
+            Arc::new(RecordingMockLlm { prompts: Arc::new(Mutex::new(Vec::new())) });
+        let state = setup_v2_state(VisibilityLevel::Private, Some(provider)).await;
         let tom = viewer("tom", MemberRole::Member, team_a());
 
         let (client_end, server_end) = tokio::io::duplex(1 << 16);

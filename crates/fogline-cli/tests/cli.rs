@@ -1165,7 +1165,7 @@ fn hook_stop_offers_teach_back_only_above_threshold_or_on_critical_module() {
     let offer_out = String::from_utf8_lossy(&offer.stdout);
     assert!(offer_out.contains("150 changed lines"), "{offer_out}");
     assert!(offer_out.contains("fogline check"), "{offer_out}");
-    assert!(!offer_out.contains("teach_back"), "no MCP `teach_back` tool exists yet: {offer_out}");
+    assert!(offer_out.contains("MCP `teach_back`"), "{offer_out}");
     assert!(offer_out.contains("Skipping is always allowed"), "{offer_out}");
 
     // Critical module detected from local scan DB even below line threshold.
