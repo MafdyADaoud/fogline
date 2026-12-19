@@ -7,7 +7,7 @@ use std::path::Path;
 use fogline_core::{ModuleInput, Policy, Preset, RepoScoreReport, evaluate_repo};
 use fogline_wasm::{
     balanced_scoring_config_json, evaluate_module_json, evaluate_repo_json, member_score_json,
-    resolve_policy_json,
+    resolve_policy_json, xp_report_json,
 };
 use serde_json::Value;
 
@@ -111,4 +111,36 @@ fn resolve_policy_json_works_over_json_boundary() {
     let resolved: Value = serde_json::from_str(&resolved_json).expect("parse resolved policy");
     assert_eq!(resolved["policy"]["preset"].as_str(), Some("balanced"));
     assert_eq!(resolved["policy"]["visibility"]["individual"].as_str(), Some("private"));
+}
+
+#[test]
+fn xp_report_matches_native_core() {
+    use fogline_core::{SignalKind, XpSignal, award_xp, level_progress, local_day};
+
+    let policy = Policy::from_preset(Preset::Balanced);
+    let t = 1_765_000_000_i64;
+    let signals: Vec<XpSignal> = [
+        (SignalKind::ExplainBack, Some(0.9), t),
+        (SignalKind::ExplainBack, Some(1.0), t + 60),
+        (SignalKind::AuthoredHuman, Some(0.4), t + 120),
+        (SignalKind::ExplainBack, None, t + 180),
+        (SignalKind::ReviewSubstantive, Some(0.75), t + 86_400),
+    ]
+    .into_iter()
+    .map(|(kind, quality, at)| XpSignal { kind, quality, occurred_at: at, day: local_day(at, 0) })
+    .collect();
+
+    let report: Value = serde_json::from_str(
+        &xp_report_json(
+            &serde_json::to_string(&signals).expect("signals json"),
+            &serde_json::to_string(&policy).expect("policy json"),
+        )
+        .expect("xp report"),
+    )
+    .expect("parse report");
+
+    let awarded = award_xp(&signals, &policy);
+    let expected = level_progress(awarded.iter().sum(), &policy.game.xp);
+    assert_eq!(report["awarded"], serde_json::to_value(&awarded).expect("awarded"));
+    assert_eq!(report["progress"], serde_json::to_value(expected).expect("progress"));
 }

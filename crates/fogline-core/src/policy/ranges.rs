@@ -23,6 +23,9 @@ const POSITIVE: &str = "a finite number greater than 0";
 const NON_NEGATIVE: &str = "a finite number of 0 or more";
 /// Range for counts that must not be zero.
 const AT_LEAST_ONE: &str = "at least 1";
+/// Range for the level curve's base and exponent: with both at 1 or more, every level needs
+/// at least one more whole XP than the one before, so no level is skipped.
+const AT_LEAST_ONE_NUMBER: &str = "a finite number of 1 or more";
 /// Range for quiet-hours clock hours.
 const HOUR_OF_DAY: &str = "between 0 and 23";
 /// Range for fixed UTC offsets in minutes (UTC-12:00 through UTC+14:00).
@@ -115,6 +118,18 @@ pub(super) fn check_ranges(
     ] {
         check_f64(key, weight, is_non_negative(weight), NON_NEGATIVE, provenance)?;
     }
+    let xp = policy.game.xp;
+    for (key, value) in
+        [("game.xp.base", xp.base), ("game.xp.same_day_divisor", xp.same_day_divisor)]
+    {
+        check_f64(key, value, is_positive(value), POSITIVE, provenance)?;
+    }
+    for (key, value) in
+        [("game.xp.level_base", xp.level_base), ("game.xp.level_exponent", xp.level_exponent)]
+    {
+        let ok = value.is_finite() && value >= 1.0;
+        check_f64(key, value, ok, AT_LEAST_ONE_NUMBER, provenance)?;
+    }
     if policy.selfcheck.questions < 1 {
         return Err(out_of_range(
             "selfcheck.questions",
@@ -177,6 +192,20 @@ fn unit_validation() -> NumberValidation {
         maximum: Some(1.0),
         ..NumberValidation::default()
     }
+}
+
+fn at_least_one_validation() -> NumberValidation {
+    NumberValidation { minimum: Some(1.0), ..NumberValidation::default() }
+}
+
+/// Schema for a number of 1 or more.
+pub(super) fn at_least_one_f64(_: &mut SchemaGenerator) -> Schema {
+    number_schema(false, at_least_one_validation())
+}
+
+/// Schema for an optional number of 1 or more.
+pub(super) fn at_least_one_f64_opt(_: &mut SchemaGenerator) -> Schema {
+    number_schema(true, at_least_one_validation())
 }
 
 fn non_negative_validation() -> NumberValidation {

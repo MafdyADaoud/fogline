@@ -7,8 +7,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use fogline_core::{SignalKind, VisibilityLevel};
 use fogline_store::{
-    CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord, MemberRole, ModuleRecord,
-    RepoRecord, ScoreScope, SignalRecord, SqliteStore, ViewerContext,
+    CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord, MemberRole,
+    ModuleChurnRecord, ModuleRecord, RepoRecord, ScoreScope, SignalRecord, SqliteStore,
+    ViewerContext,
 };
 
 struct TempDbPath {
@@ -401,4 +402,88 @@ async fn a_committed_scan_writer_is_visible() {
         .expect("upsert repo");
     writer.commit().await.expect("commit");
     assert_eq!(store.count_rows("repos").await.expect("count"), 1);
+}
+
+#[tokio::test]
+async fn module_churn_and_recorded_signals_feed_recomputes() {
+    let store = SqliteStore::open_in_memory().await.expect("open");
+    let (repo_id, alice_id, bob_id, mod_id) = seed_scan(&store, 1).await;
+
+    let mut writer = store.begin_scan().await.expect("begin");
+    for (sha, author, at, churn) in [
+        ("c1", Some(alice_id.clone()), 100, 10_u64),
+        ("c2", Some(bob_id.clone()), 200, 7),
+        ("c3", None, 300, 5),
+        ("c4", Some(alice_id.clone()), 400, 3),
+    ] {
+        writer
+            .upsert_module_churn(&ModuleChurnRecord {
+                module_id: mod_id.clone(),
+                sha: sha.to_string(),
+                author_member_id: author,
+                committed_at: at,
+                churn,
+            })
+            .await
+            .expect("churn");
+    }
+    writer.commit().await.expect("commit");
+
+    // Alice's own later commit (c4) never fades her evidence; Bob's and unknown authors' do.
+    assert_eq!(store.others_churn_since(&mod_id, &alice_id, 100).await.expect("q"), 12);
+    assert_eq!(store.others_churn_since(&mod_id, &alice_id, 200).await.expect("q"), 5);
+    assert_eq!(store.others_churn_since(&mod_id, &bob_id, 0).await.expect("q"), 18);
+    assert_eq!(store.others_churn_since(&mod_id, &bob_id, 400).await.expect("q"), 0);
+
+    store
+        .record_signal(&SignalRecord {
+            id: "sig:selfcheck:sc1".to_string(),
+            member_id: bob_id.clone(),
+            module_id: mod_id.clone(),
+            kind: SignalKind::ExplainBack,
+            quality: Some(0.8),
+            occurred_at: 500,
+            source_ref: "selfcheck:sc1:mod-1".to_string(),
+            evidence_json: "{}".to_string(),
+        })
+        .await
+        .expect("self-check signal");
+    let recorded = store.list_signals_outside_history(&repo_id).await.expect("list");
+    assert_eq!(recorded.len(), 1, "history signals (git:) are rebuilt by scans, not read back");
+    assert_eq!(recorded[0].kind, SignalKind::ExplainBack);
+    assert_eq!(recorded[0].member_id, bob_id);
+    assert_eq!(store.list_signals_outside_history("other-repo").await.expect("list").len(), 0);
+}
+
+#[tokio::test]
+async fn own_signals_never_return_another_members_rows() {
+    let store = SqliteStore::open_in_memory().await.expect("open");
+    let (repo_id, alice_id, bob_id, mod_id) = seed_scan(&store, 1).await;
+    store
+        .record_signal(&SignalRecord {
+            id: "sig:bob".to_string(),
+            member_id: bob_id.clone(),
+            module_id: mod_id.clone(),
+            kind: SignalKind::ExplainBack,
+            quality: Some(1.0),
+            occurred_at: 1_765_000_500,
+            source_ref: "selfcheck:bob:mod".to_string(),
+            evidence_json: "{}".to_string(),
+        })
+        .await
+        .expect("bob signal");
+
+    // Even an admin with public consent everywhere sees only their own signals here.
+    let alice = ViewerContext {
+        member_id: alice_id.clone(),
+        role: MemberRole::Admin,
+        team_member_ids: BTreeSet::from([bob_id.clone()]),
+    };
+    let own = store.own_signals(&alice, &repo_id).await.expect("own signals");
+    assert_eq!(own.len(), 1);
+    assert!(own.iter().all(|s| s.member_id == alice_id));
+    assert_eq!(store.own_signals(&alice, "other-repo").await.expect("other repo").len(), 0);
+
+    assert_eq!(store.member_ids_for_email("ALICE@example.com").await.expect("ids"), vec![alice_id]);
+    assert_eq!(store.member_ids_for_email("nobody@example.com").await.expect("ids").len(), 0);
 }

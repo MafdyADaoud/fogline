@@ -1,8 +1,8 @@
 //! Self-check persistence, AES-256-GCM encryption at rest, and owner-only read gates.
 
-use fogline_core::SignalKind;
 use sqlx::Row;
 
+use crate::churn_ops::signal_from_row;
 use crate::crypto::{OrgEncryptionKey, decrypt_at_rest, encrypt_at_rest};
 use crate::error::StoreError;
 use crate::models::{
@@ -350,24 +350,6 @@ impl SqliteStore {
         .fetch_all(self.pool())
         .await?;
 
-        let mut out = Vec::with_capacity(rows.len());
-        for row in rows {
-            let kind_str: String = row.try_get("kind")?;
-            let kind = SignalKind::ALL
-                .into_iter()
-                .find(|k| k.as_str() == kind_str)
-                .ok_or(StoreError::InvalidValue { field: "kind", value: kind_str })?;
-            out.push(SignalRecord {
-                id: row.try_get("id")?,
-                member_id: row.try_get("member_id")?,
-                module_id: row.try_get("module_id")?,
-                kind,
-                quality: row.try_get("quality")?,
-                occurred_at: row.try_get("occurred_at")?,
-                source_ref: row.try_get("source_ref")?,
-                evidence_json: row.try_get("evidence_json")?,
-            });
-        }
-        Ok(out)
+        rows.iter().map(signal_from_row).collect()
     }
 }

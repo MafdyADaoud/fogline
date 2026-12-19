@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 4b3b0440bb1e43b6a2deaebf1dd0360ca96ea7f4c25bb535bc30f07b117eeacf # shrinks to total = 31141, xp = XpPolicy { base: 0.1, same_day_divisor: 0.1, level_base: 1.0, level_exponent: 0.2 }
+cc b937c0d3db9c1a0b71fec4789fe2e96de67605932e26a55fa098bc9f735106e0 # shrinks to level = 15, xp = XpPolicy { base: 0.1, same_day_divisor: 0.1, level_base: 1.0, level_exponent: 0.2 }
