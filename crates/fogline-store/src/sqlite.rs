@@ -411,7 +411,7 @@ impl SqliteStore {
 /// committing rolls back every write made through it.
 #[derive(Debug)]
 pub struct ScanWriter {
-    tx: Transaction<'static, Sqlite>,
+    pub(crate) tx: Transaction<'static, Sqlite>,
 }
 
 impl ScanWriter {

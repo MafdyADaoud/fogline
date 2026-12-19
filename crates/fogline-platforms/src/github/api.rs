@@ -1,9 +1,12 @@
 //! Shared GitHub REST API v3 client helpers reused across App and Action adapters.
 
-use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+use crate::http_common::{
+    MAX_PAGES, decode_base64_utf8, ensure_success, is_bot_marked_comment, parse_json,
+    parse_next_link, trim_slash, url_origin, validate_rel_path, verify_same_origin,
+};
 use crate::transport::{HttpMethod, HttpRequest, HttpResponse, HttpTransport, json_body};
 use crate::{
     ChangedFile, CheckConclusion, CheckRunRequest, CheckRunResult, CheckStatus, FileChangeStatus,
@@ -95,8 +98,11 @@ pub(crate) async fn upsert_marked_comment<T: HttpTransport>(
 }
 
 fn is_own_marked_comment(comment: &GhComment, marker: &str) -> bool {
-    comment.user.kind.as_deref() == Some("Bot")
-        && comment.body.as_deref().is_some_and(|b| b.trim_start().starts_with(marker))
+    is_bot_marked_comment(
+        comment.user.kind.as_deref() == Some("Bot"),
+        comment.body.as_deref().unwrap_or(""),
+        marker,
+    )
 }
 
 pub(crate) async fn fetch_reviews<T: HttpTransport>(
@@ -172,29 +178,8 @@ pub(crate) async fn fetch_file_content<T: HttpTransport>(
             file.encoding
         )));
     }
-    let compact: String = file.content.chars().filter(|c| !c.is_whitespace()).collect();
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(&compact)
-        .map_err(|e| PlatformError::Serialization(format!("invalid base64 content: {e}")))?;
-    let text = String::from_utf8(bytes)
-        .map_err(|e| PlatformError::Serialization(format!("non-UTF-8 file content: {e}")))?;
+    let text = decode_base64_utf8(&file.content)?;
     Ok(Some(text))
-}
-
-pub(crate) fn validate_rel_path(path: &str) -> Result<String, PlatformError> {
-    if path.is_empty() || path.contains('\0') || path.contains('\\') || path.starts_with('/') {
-        return Err(PlatformError::InvalidPath(path.to_string()));
-    }
-    let trimmed = path.strip_prefix("./").unwrap_or(path);
-    if trimmed.is_empty() {
-        return Err(PlatformError::InvalidPath(path.to_string()));
-    }
-    for seg in trimmed.split('/') {
-        if seg.is_empty() || seg == "." || seg == ".." {
-            return Err(PlatformError::InvalidPath(path.to_string()));
-        }
-    }
-    Ok(trimmed.to_string())
 }
 
 async fn fetch_paginated<T: HttpTransport, Item: for<'de> Deserialize<'de>>(
@@ -208,7 +193,7 @@ async fn fetch_paginated<T: HttpTransport, Item: for<'de> Deserialize<'de>>(
     let mut pages = 0_u32;
     while let Some(url) = next_url {
         pages += 1;
-        if pages > 100 {
+        if pages > MAX_PAGES {
             return Err(PlatformError::Transport("pagination limit exceeded".to_string()));
         }
         let resp = send_json_req(transport, HttpMethod::Get, &url, token, None).await?;
@@ -216,33 +201,11 @@ async fn fetch_paginated<T: HttpTransport, Item: for<'de> Deserialize<'de>>(
         items.append(&mut page_items);
         next_url = parse_next_link(resp.header("link"));
         // The token goes with every page, so only follow `Link` URLs on the API's own origin.
-        if let Some(next) = next_url.as_deref()
-            && url_origin(next)? != origin
-        {
-            return Err(PlatformError::Transport(format!(
-                "pagination link `{next}` leaves the API origin"
-            )));
+        if let Some(next) = next_url.as_deref() {
+            verify_same_origin(&origin, next)?;
         }
     }
     Ok(items)
-}
-
-fn url_origin(raw: &str) -> Result<url::Origin, PlatformError> {
-    Url::parse(raw).map(|u| u.origin()).map_err(|e| PlatformError::Transport(e.to_string()))
-}
-
-pub(crate) fn parse_next_link(header: Option<&str>) -> Option<String> {
-    let raw = header?;
-    for part in raw.split(',') {
-        let mut segments = part.split(';').map(str::trim);
-        let url_part = segments.next()?;
-        let is_next = segments.any(|s| s == "rel=\"next\"" || s == "rel='next'");
-        if is_next && let Some(inner) = url_part.strip_prefix('<').and_then(|s| s.strip_suffix('>'))
-        {
-            return Some(inner.to_string());
-        }
-    }
-    None
 }
 
 async fn send_json_req<T: HttpTransport>(
@@ -273,22 +236,6 @@ async fn send_raw_req<T: HttpTransport>(
         headers.push(("Content-Type".to_string(), "application/json".to_string()));
     }
     transport.send(HttpRequest { method, url: url.to_string(), headers, body }).await
-}
-
-fn ensure_success(resp: &HttpResponse) -> Result<(), PlatformError> {
-    if (200..300).contains(&resp.status) {
-        return Ok(());
-    }
-    let snippet: String = resp.body.chars().take(512).collect();
-    Err(PlatformError::HttpStatus { status: resp.status, body: snippet })
-}
-
-fn parse_json<T: for<'de> Deserialize<'de>>(resp: &HttpResponse) -> Result<T, PlatformError> {
-    serde_json::from_str(&resp.body).map_err(|e| PlatformError::Serialization(e.to_string()))
-}
-
-fn trim_slash(s: &str) -> &str {
-    s.trim_end_matches('/')
 }
 
 #[derive(Debug, Deserialize)]

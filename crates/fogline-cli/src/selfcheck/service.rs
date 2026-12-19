@@ -357,7 +357,7 @@ fn verify_token_err(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn record_signals_and_recompute(
+pub(super) async fn record_signals_and_recompute(
     store: &SqliteStore,
     policy: &Policy,
     self_check_id: &str,
@@ -395,16 +395,18 @@ async fn record_signals_and_recompute(
             continue;
         };
         let rows = store.list_member_signals_for_module(member_id, module_id).await?;
-        let signals: Vec<Signal> = rows
-            .iter()
-            .filter_map(|row| {
-                let quality = row.quality?;
-                #[allow(clippy::cast_precision_loss)]
-                let age_days =
-                    (now_secs.saturating_sub(row.occurred_at).max(0) as f64) / SECONDS_PER_DAY;
-                Some(Signal { kind: row.kind, quality, age_days, lines_changed_since: 0 })
-            })
-            .collect();
+        // Same time and change decay as `fogline scan`, so neither overwrites the other with a
+        // different number for the same evidence.
+        let mut signals: Vec<Signal> = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let Some(quality) = row.quality else { continue };
+            #[allow(clippy::cast_precision_loss)]
+            let age_days =
+                (now_secs.saturating_sub(row.occurred_at).max(0) as f64) / SECONDS_PER_DAY;
+            let lines_changed_since =
+                store.others_churn_since(module_id, member_id, row.occurred_at).await?;
+            signals.push(Signal { kind: row.kind, quality, age_days, lines_changed_since });
+        }
         let ev = evidence_with_config(&signals, module.line_count.max(1), &policy.scoring);
         let new_score = score(ev, policy.scoring.tau);
         #[allow(clippy::cast_possible_truncation)]

@@ -375,6 +375,17 @@
               "type": "null"
             }
           ]
+        },
+        "xp": {
+          "description": "Partial XP overrides.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/XpLayer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },
@@ -1116,6 +1127,48 @@
           ]
         }
       ]
+    },
+    "XpLayer": {
+      "description": "Partial XP configuration layer.",
+      "type": "object",
+      "properties": {
+        "base": {
+          "description": "Override XP per full signal.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "exclusiveMinimum": 0.0
+        },
+        "level_base": {
+          "description": "Override XP for level 1.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 1.0
+        },
+        "level_exponent": {
+          "description": "Override the level-curve exponent.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "minimum": 1.0
+        },
+        "same_day_divisor": {
+          "description": "Override the same-day divisor.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "exclusiveMinimum": 0.0
+        }
+      }
     }
   }
 }

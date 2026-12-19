@@ -8,6 +8,7 @@ mod llm_env;
 mod map;
 mod mcp_cmd;
 mod policy_cmd;
+mod profile;
 mod scan;
 mod selfcheck;
 
@@ -58,6 +59,21 @@ enum Command {
         /// Months of history to read (`0` reads full history).
         #[arg(long, default_value_t = 12)]
         months: u32,
+    },
+    /// Show your own XP, level and the modules you understand. Private: only your git identity.
+    Profile {
+        /// Repository root path.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Local `SQLite` database path (defaults to `<path>/.fogline/fogline.db`).
+        #[arg(long)]
+        db: Option<PathBuf>,
+        /// Also write a self-contained HTML page.
+        #[arg(long)]
+        html: bool,
+        /// HTML output path (defaults to `<path>/.fogline/profile.html`, which git ignores).
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
     /// Generate and update a PR comprehension briefing comment.
     Brief {
@@ -240,6 +256,9 @@ fn main() -> ExitCode {
             handle_scan(&path, months, db.as_deref(), no_store)
         }
         Command::Map { path, html: _, out, months } => handle_map(&path, &out, months),
+        Command::Profile { path, db, html, out } => {
+            exit_from(profile::run_profile(&profile::ProfileArgs { path, db, html, out }))
+        }
         Command::Gate {
             path,
             pr,

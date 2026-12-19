@@ -24,7 +24,7 @@ pub use types::{
     LlmProvider, NotifyChannel, NotifyLayer, NotifyPolicy, Platform, Policy, PolicyLayer, Preset,
     QuestionType, QuietHoursLayer, QuietHoursPolicy, ScoringConfig, ScoringLayer, SelfCheckLayer,
     SelfCheckPolicy, StreakLayer, StreakPolicy, VisibilityLayer, VisibilityLevel, VisibilityPolicy,
-    Weekday,
+    Weekday, XpLayer, XpPolicy,
 };
 
 /// The core scoring constants a team can tune (see `.fogline.yml`).

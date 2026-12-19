@@ -458,8 +458,57 @@ pub struct StreakLayer {
     pub grace_days: Option<u32>,
 }
 
+/// XP and level constants (`docs/PLAN.md`, "Gamification engine").
+///
+/// `XP_s = round(base * w * q / (1 + n / same_day_divisor))`, where `n` counts earlier signals
+/// of the same kind that day; level `L` needs a cumulative `level_base * L^level_exponent` XP.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct XpPolicy {
+    /// XP for one full-weight, full-quality signal. Must be greater than 0.
+    #[schemars(schema_with = "super::ranges::positive")]
+    pub base: f64,
+    /// Divisor in the same-day diminishing-returns factor `1 / (1 + n / d)`. Must be greater
+    /// than 0.
+    #[schemars(schema_with = "super::ranges::positive")]
+    pub same_day_divisor: f64,
+    /// Cumulative XP for level 1. Must be 1 or more.
+    #[schemars(schema_with = "super::ranges::at_least_one_f64")]
+    pub level_base: f64,
+    /// Exponent of the level curve. Must be 1 or more, so every level costs more XP than the
+    /// one before it.
+    #[schemars(schema_with = "super::ranges::at_least_one_f64")]
+    pub level_exponent: f64,
+}
+
+impl Default for XpPolicy {
+    fn default() -> Self {
+        Self { base: 10.0, same_day_divisor: 3.0, level_base: 100.0, level_exponent: 1.5 }
+    }
+}
+
+/// Partial XP configuration layer.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct XpLayer {
+    /// Override XP per full signal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "super::ranges::positive_opt")]
+    pub base: Option<f64>,
+    /// Override the same-day divisor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "super::ranges::positive_opt")]
+    pub same_day_divisor: Option<f64>,
+    /// Override XP for level 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "super::ranges::at_least_one_f64_opt")]
+    pub level_base: Option<f64>,
+    /// Override the level-curve exponent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "super::ranges::at_least_one_f64_opt")]
+    pub level_exponent: Option<f64>,
+}
+
 /// Resolved gamification policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct GamePolicy {
     /// Cooperative or competitive gamification mode.
     pub mode: GameMode,
@@ -469,10 +518,13 @@ pub struct GamePolicy {
     pub season_weeks: u32,
     /// Streak behaviour.
     pub streaks: StreakPolicy,
+    /// XP and level constants.
+    #[serde(default)]
+    pub xp: XpPolicy,
 }
 
 /// Partial gamification configuration layer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct GameLayer {
     /// Override gamification mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -486,6 +538,9 @@ pub struct GameLayer {
     /// Partial streak overrides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub streaks: Option<StreakLayer>,
+    /// Partial XP overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xp: Option<XpLayer>,
 }
 
 /// Notification channel.
