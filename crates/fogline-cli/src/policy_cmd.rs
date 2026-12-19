@@ -110,6 +110,12 @@ pub fn run_explain(file: &Path, target_path: &str) -> Result<()> {
         ("game.mode", format!("{:?}", p.game.mode)),
         ("game.leaderboards", format!("{:?}", p.game.leaderboards)),
         ("notify.digest", format!("{:?}", p.notify.digest)),
+        ("notify.quiet_hours.start_hour", p.notify.quiet_hours.start_hour.to_string()),
+        ("notify.quiet_hours.end_hour", p.notify.quiet_hours.end_hour.to_string()),
+        (
+            "notify.quiet_hours.utc_offset_minutes",
+            p.notify.quiet_hours.utc_offset_minutes.to_string(),
+        ),
     ];
 
     for (key, value) in summary_rows {

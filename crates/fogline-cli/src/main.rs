@@ -1,6 +1,7 @@
 //! `fogline` — see who on your team understands which parts of your codebase.
 
 mod brief;
+mod digest;
 mod glob;
 mod llm_env;
 mod map;
@@ -119,6 +120,30 @@ enum Command {
         #[arg(long)]
         link_only: bool,
     },
+    /// Render or send a team-level weekly Slack digest respecting quiet hours and working week.
+    Digest {
+        /// Repository root path.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Months of history to scan (`0` reads full history).
+        #[arg(long, default_value_t = 12)]
+        months: u32,
+        /// Path to an explicit `.fogline.yml` policy file.
+        #[arg(long)]
+        policy: Option<PathBuf>,
+        /// Environment variable holding the Slack incoming webhook URL.
+        #[arg(long, default_value = "FOGLINE_SLACK_WEBHOOK_URL")]
+        webhook_env: String,
+        /// Print the Slack Block Kit JSON payload without sending an HTTP request.
+        #[arg(long)]
+        dry_run: bool,
+        /// Override current Unix timestamp (seconds since epoch) for scheduling checks.
+        #[arg(long)]
+        now_unix: Option<i64>,
+        /// Send even when outside the working week or inside quiet hours.
+        #[arg(long)]
+        force: bool,
+    },
     /// Validate or explain the team policy in `.fogline.yml`.
     Policy {
         #[command(subcommand)]
@@ -177,41 +202,9 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Command::Scan { path, months, db, no_store } => {
-            match scan::run_scan_pipeline(&path, months, db.as_deref(), !no_store) {
-                Ok(summary) => {
-                    print!("{}", scan::render_terminal_report(&summary));
-                    // Carry a non-default history window over, so `map` shows the same picture.
-                    let months_arg =
-                        if months == 12 { String::new() } else { format!(" --months {months}") };
-                    println!(
-                        "\nNext: run `fogline map {}{months_arg}` to see this as a fog-of-war map.",
-                        shell_arg(&path)
-                    );
-                    ExitCode::SUCCESS
-                }
-                Err(err) => {
-                    eprintln!("error: {err:#}");
-                    ExitCode::FAILURE
-                }
-            }
+            handle_scan(&path, months, db.as_deref(), no_store)
         }
-        Command::Map { path, html: _, out, months } => {
-            match scan::run_scan_pipeline(&path, months, None, false) {
-                Ok(summary) => {
-                    let rendered = map::render_html_map(&summary);
-                    if let Err(err) = fs::write(&out, rendered) {
-                        eprintln!("error writing `{}`: {err}", out.display());
-                        return ExitCode::FAILURE;
-                    }
-                    println!("Wrote fog-of-war map to `{}`", out.display());
-                    ExitCode::SUCCESS
-                }
-                Err(err) => {
-                    eprintln!("error: {err:#}");
-                    ExitCode::FAILURE
-                }
-            }
-        }
+        Command::Map { path, html: _, out, months } => handle_map(&path, &out, months),
         Command::Policy { action } => handle_policy(action),
         Command::Brief {
             path,
@@ -257,8 +250,62 @@ fn main() -> ExitCode {
             llm_base_url,
             link_only,
         })),
+        Command::Digest { path, months, policy, webhook_env, dry_run, now_unix, force } => {
+            exit_from(digest::run_digest_command(&digest::DigestCliArgs {
+                path,
+                months,
+                policy_file: policy,
+                webhook_env,
+                dry_run,
+                now_unix,
+                force,
+            }))
+        }
         Command::Mcp { .. } => coming("fogline mcp", "P3-06"),
         Command::Hook { .. } => coming("fogline hook", "P4-01"),
+    }
+}
+
+fn handle_scan(
+    path: &std::path::Path,
+    months: u32,
+    db: Option<&std::path::Path>,
+    no_store: bool,
+) -> ExitCode {
+    match scan::run_scan_pipeline(path, months, db, !no_store) {
+        Ok(summary) => {
+            print!("{}", scan::render_terminal_report(&summary));
+            // Carry a non-default history window over, so `map` shows the same picture.
+            let months_arg =
+                if months == 12 { String::new() } else { format!(" --months {months}") };
+            println!(
+                "\nNext: run `fogline map {}{months_arg}` to see this as a fog-of-war map.",
+                shell_arg(path)
+            );
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn handle_map(path: &std::path::Path, out: &std::path::Path, months: u32) -> ExitCode {
+    match scan::run_scan_pipeline(path, months, None, false) {
+        Ok(summary) => {
+            let rendered = map::render_html_map(&summary);
+            if let Err(err) = fs::write(out, rendered) {
+                eprintln!("error writing `{}`: {err}", out.display());
+                return ExitCode::FAILURE;
+            }
+            println!("Wrote fog-of-war map to `{}`", out.display());
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err:#}");
+            ExitCode::FAILURE
+        }
     }
 }
 

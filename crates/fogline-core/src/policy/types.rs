@@ -533,6 +533,47 @@ pub enum Weekday {
     Sun,
 }
 
+/// Quiet-hours window for team digests in a fixed UTC offset.
+///
+/// When `start_hour > end_hour`, the quiet window wraps overnight (for example `18..9` blocks
+/// 18:00–23:59 and 00:00–08:59). When `start_hour < end_hour`, it blocks a daytime range
+/// `[start_hour, end_hour)`. When `start_hour == end_hour`, quiet hours are disabled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct QuietHoursPolicy {
+    /// Local hour (`0..=23`) when quiet hours begin (inclusive).
+    #[schemars(range(min = 0, max = 23))]
+    pub start_hour: u8,
+    /// Local hour (`0..=23`) when quiet hours end (exclusive).
+    #[schemars(range(min = 0, max = 23))]
+    pub end_hour: u8,
+    /// Fixed UTC offset in minutes (`-720..=840`, for example `120` for UTC+02:00).
+    #[schemars(range(min = -720, max = 840))]
+    pub utc_offset_minutes: i16,
+}
+
+impl Default for QuietHoursPolicy {
+    fn default() -> Self {
+        Self { start_hour: 18, end_hour: 9, utc_offset_minutes: 0 }
+    }
+}
+
+/// Partial quiet-hours configuration layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct QuietHoursLayer {
+    /// Override quiet-hours start hour (`0..=23`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0, max = 23))]
+    pub start_hour: Option<u8>,
+    /// Override quiet-hours end hour (`0..=23`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0, max = 23))]
+    pub end_hour: Option<u8>,
+    /// Override fixed UTC offset in minutes (`-720..=840`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -720, max = 840))]
+    pub utc_offset_minutes: Option<i16>,
+}
+
 /// Resolved notification policy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct NotifyPolicy {
@@ -542,6 +583,9 @@ pub struct NotifyPolicy {
     pub digest: DigestCadence,
     /// Configured working days for quiet-hours and streak calculations.
     pub working_week: Vec<Weekday>,
+    /// Local quiet hours during which digests are deferred.
+    #[serde(default)]
+    pub quiet_hours: QuietHoursPolicy,
 }
 
 /// Partial notification configuration layer.
@@ -559,6 +603,9 @@ pub struct NotifyLayer {
     /// Append working week days.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working_week_add: Option<Vec<Weekday>>,
+    /// Partial quiet-hours overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_hours: Option<QuietHoursLayer>,
 }
 
 /// Resolved data retention and storage policy.
