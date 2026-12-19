@@ -3,11 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{RwLock, oneshot};
@@ -32,7 +31,6 @@ pub struct HttpServerState {
     /// OAuth bearer JWT verification and RFC 9728 metadata config.
     pub oauth: OAuthConfig,
     sessions: RwLock<BTreeSet<String>>,
-    next_session: AtomicU64,
 }
 
 impl HttpServerState {
@@ -43,22 +41,18 @@ impl HttpServerState {
     /// Returns [`McpError::Config`] if `oauth` is missing a signing secret or scope.
     pub fn new(mcp: McpServerState, oauth: OAuthConfig) -> Result<Self, McpError> {
         oauth.validate()?;
-        Ok(Self {
-            mcp,
-            oauth,
-            sessions: RwLock::new(BTreeSet::new()),
-            next_session: AtomicU64::new(1),
-        })
+        Ok(Self { mcp, oauth, sessions: RwLock::new(BTreeSet::new()) })
     }
 
-    async fn create_session(&self) -> String {
-        let seq = self.next_session.fetch_add(1, Ordering::Relaxed);
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let mut hasher = Sha256::new();
-        hasher.update(format!("{seq}:{now}:{}", std::process::id()).as_bytes());
-        let id = hex::encode(&hasher.finalize()[..16]);
+    async fn create_session(&self) -> Result<String, McpError> {
+        // Session IDs must be unguessable (MCP spec), so draw them from the OS CSPRNG.
+        let mut bytes = [0_u8; 16];
+        SystemRandom::new()
+            .fill(&mut bytes)
+            .map_err(|_| McpError::Config("failed to draw random session id".into()))?;
+        let id = hex::encode(bytes);
         self.sessions.write().await.insert(id.clone());
-        id
+        Ok(id)
     }
 
     async fn has_session(&self, id: &str) -> bool {
@@ -122,6 +116,16 @@ async fn handle_connection(stream: &mut TcpStream, state: &HttpServerState) {
         .await;
         return;
     };
+
+    // DNS-rebinding defence required by the MCP Streamable HTTP spec: a browser request from a
+    // foreign page carries its own `Origin`, so refuse anything that isn't this server's.
+    if let Some(origin) = req.headers.get("origin")
+        && !origin_allowed(origin, &state.oauth.resource_url)
+    {
+        let _ =
+            write_json(stream, 403, "Forbidden", &[], br#"{"error":"origin not allowed"}"#).await;
+        return;
+    }
 
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/.well-known/oauth-protected-resource") => {
@@ -220,7 +224,20 @@ async fn handle_mcp_post(stream: &mut TcpStream, state: &HttpServerState, req: &
 
     let session_id = match (incoming_session, saw_init) {
         (Some(sid), _) => Some(sid),
-        (None, true) => Some(state.create_session().await),
+        (None, true) => {
+            let Ok(sid) = state.create_session().await else {
+                let _ = write_json(
+                    stream,
+                    500,
+                    "Internal Server Error",
+                    &[],
+                    br#"{"error":"could not create session"}"#,
+                )
+                .await;
+                return;
+            };
+            Some(sid)
+        }
         (None, false) => None,
     };
 
@@ -273,6 +290,27 @@ async fn handle_mcp_delete(
         let _ =
             write_json(stream, 404, "Not Found", &[], br#"{"error":"unknown session id"}"#).await;
     }
+}
+
+/// Accept an `Origin` equal to the resource URL's origin, or any loopback origin when the server
+/// itself is served on loopback (`localhost`, `127.0.0.1`, `[::1]`).
+pub(crate) fn origin_allowed(origin: &str, resource_url: &str) -> bool {
+    let Ok(resource) = url::Url::parse(resource_url) else {
+        return false;
+    };
+    let Ok(candidate) = url::Url::parse(origin.trim()) else {
+        return false;
+    };
+    if candidate.origin() == resource.origin() {
+        return true;
+    }
+    let is_loopback = |u: &url::Url| match u.host() {
+        Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    };
+    is_loopback(&resource) && is_loopback(&candidate)
 }
 
 fn metadata_url_for(oauth: &OAuthConfig) -> String {
@@ -431,4 +469,24 @@ async fn write_empty(
     head.push_str("\r\n");
     stream.write_all(head.as_bytes()).await?;
     stream.flush().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::origin_allowed;
+
+    #[test]
+    fn origin_check_accepts_own_and_loopback_origins_only() {
+        let local = "http://127.0.0.1:8787/mcp";
+        assert!(origin_allowed("http://127.0.0.1:8787", local));
+        assert!(origin_allowed("http://localhost:3000", local));
+        assert!(origin_allowed("http://[::1]:9000", local));
+        assert!(!origin_allowed("https://evil.example", local));
+        assert!(!origin_allowed("null", local));
+
+        let hosted = "https://mcp.example.com/mcp";
+        assert!(origin_allowed("https://mcp.example.com", hosted));
+        assert!(!origin_allowed("http://localhost:3000", hosted));
+        assert!(!origin_allowed("https://mcp.example.com.evil.example", hosted));
+    }
 }

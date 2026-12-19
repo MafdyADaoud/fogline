@@ -19,6 +19,7 @@ fogline-parse.workspace = true
 fogline-store.workspace = true
 hex = "0.4"
 hmac = "0.13"
+ring = "0.17"
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"

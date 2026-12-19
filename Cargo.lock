@@ -718,6 +718,7 @@ dependencies = [
  "fogline-store",
  "hex",
  "hmac",
+ "ring",
  "serde",
  "serde_json",
  "sha2",

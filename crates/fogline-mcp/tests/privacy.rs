@@ -312,6 +312,8 @@ async fn assert_viewer_privacy(
         } else {
             assert_no_tara_leak(&format!("{tag} who_understands"), &who_res);
             assert_no_tara_leak(&format!("{tag} module_brief"), &brief_res);
+            // Tara is the only person with a score here, so a module "best score" would be hers.
+            assert!(brief_res.get("best_score").is_none(), "{tag}: {brief_res}");
             assert_no_tara_leak(&format!("{tag} coverage_risk"), &risk_res);
             assert_eq!(who_res["hidden_expert_count"], 1, "{tag}");
             assert_eq!(who_res["hidden_summary"], "1 person understands this module", "{tag}");

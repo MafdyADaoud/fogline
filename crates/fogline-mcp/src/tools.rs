@@ -270,7 +270,6 @@ impl McpServerState {
             "expert_count": module.expert_count,
             "min_experts": scoring.min_experts,
             "comprehension_debt": round4(debt),
-            "best_score": round4(module.best_score),
             "expert_threshold": scoring.expert_threshold,
             "symbols": symbols,
             "knowledge": knowledge_json,
