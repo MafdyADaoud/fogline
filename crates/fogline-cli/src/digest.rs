@@ -19,7 +19,6 @@ use crate::scan::{ScanSummary, run_scan_pipeline};
 
 const MAX_TOP_MODULES: usize = 5;
 const SLACK_HOOK_HOST: &str = "hooks.slack.com";
-const SLACK_POST_MESSAGE_URL: &str = "https://slack.com/api/chat.postMessage";
 
 /// CLI arguments for `fogline digest`.
 pub struct DigestCliArgs {
@@ -41,7 +40,8 @@ pub struct DigestCliArgs {
 
 /// Team-level summary row for an uncovered critical module in a Slack digest.
 ///
-/// Contains no member identifiers or individual scores.
+/// Contains no member identifiers or individual scores. The module's best score is left out on
+/// purpose: on a module one person works on, it *is* that person's score.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DigestModuleEntry {
     /// Repository-relative module root path.
@@ -50,10 +50,6 @@ pub struct DigestModuleEntry {
     pub experts: u32,
     /// Required minimum experts from policy.
     pub min_experts: u32,
-    /// Highest member score on the module (anonymous, without a name).
-    pub best_score: f64,
-    /// Expert score threshold from policy.
-    pub expert_threshold: f64,
     /// Fraction of module lines attributed to AI (`0.0..=1.0`).
     pub ai_share: f64,
     /// Comprehension debt score.
@@ -113,8 +109,6 @@ impl SlackDigestPayload {
                 root_path: m.root_path.clone(),
                 experts: m.experts,
                 min_experts: summary.min_experts,
-                best_score: m.best_score,
-                expert_threshold: summary.expert_threshold,
                 ai_share: m.ai_share,
                 comprehension_debt: m.comprehension_debt,
             })
@@ -224,12 +218,10 @@ fn render_modules_block(payload: &SlackDigestPayload) -> Value {
     for m in &payload.top_uncovered_critical {
         let _ = writeln!(
             text,
-            "• `{}` — experts {}/{} | best {:.2} / {:.2} | AI {:.1}% | debt {:.2}",
+            "• `{}` — experts {}/{} | AI {:.1}% | debt {:.2}",
             m.root_path,
             m.experts,
             m.min_experts,
-            m.best_score,
-            m.expert_threshold,
             m.ai_share * 100.0,
             m.comprehension_debt
         );
@@ -259,18 +251,15 @@ pub enum DigestSendOutcome {
 ///
 /// # Errors
 ///
-/// Returns an error if the URL is invalid or points outside `https://hooks.slack.com/` and
-/// `https://slack.com/api/chat.postMessage`.
+/// Returns an error if the URL is invalid or points outside `https://hooks.slack.com/`. The Web
+/// API (`chat.postMessage`) is not accepted: it needs a bot token, and it answers HTTP 200 with
+/// `"ok": false` on failure, so a send would be reported as delivered when it wasn't.
 pub fn validate_slack_webhook_url(webhook_url: &str, allow_custom_url: bool) -> Result<()> {
     let parsed = Url::parse(webhook_url).context("invalid Slack webhook URL")?;
     if allow_custom_url {
         if parsed.scheme() != "https" && parsed.scheme() != "http" {
             bail!("custom webhook URL must use http or https");
         }
-        return Ok(());
-    }
-
-    if webhook_url == SLACK_POST_MESSAGE_URL {
         return Ok(());
     }
 
@@ -283,7 +272,7 @@ pub fn validate_slack_webhook_url(webhook_url: &str, allow_custom_url: bool) -> 
         && parsed.path().len() > 1;
     if !is_slack_hook {
         bail!(
-            "refusing to send digest to untrusted URL `{}`; expected `https://hooks.slack.com/...` or `{SLACK_POST_MESSAGE_URL}`",
+            "refusing to send digest to untrusted URL `{}`; expected a Slack incoming webhook `https://hooks.slack.com/...`",
             parsed.origin().ascii_serialization()
         );
     }
@@ -556,6 +545,9 @@ mod tests {
         assert!(rendered.contains("AI share"), "missing AI share:\n{rendered}");
         assert!(rendered.contains("0.0%"), "missing numeric metrics:\n{rendered}");
 
+        // No individual score either: the only member here is Alice, so a module "best score"
+        // would be her score.
+        assert!(!rendered.contains("best"), "digest exposes a best score:\n{rendered}");
         for forbidden in ["alice", "secretperson", "@example.com", "pub fn charge"] {
             assert!(!lower.contains(forbidden), "digest leaks `{forbidden}`:\n{rendered}");
         }
@@ -649,7 +641,7 @@ mod tests {
             "http://hooks.slack.com/services/T/B/S",
             "https://hooks.slack.com.evil.example/services/T/B/S",
             "https://user:pass@hooks.slack.com/services/T/B/S",
-            "https://slack.com/api/chat.postMessage?extra=1",
+            "https://slack.com/api/chat.postMessage",
         ] {
             let err = rt
                 .block_on(send_weekly_digest(
@@ -666,18 +658,18 @@ mod tests {
         }
         assert_eq!(mock.recorded(), [] as [HttpRequest; 0]);
 
-        // Slack Web API endpoint is allowed.
+        // A Slack incoming webhook is allowed.
         let ok = rt
             .block_on(send_weekly_digest(
                 &mock,
-                SLACK_POST_MESSAGE_URL,
+                "https://hooks.slack.com/services/T000/B000/XXXX",
                 &policy,
                 &summary,
                 4 * SECONDS_PER_DAY + 11 * SECONDS_PER_HOUR,
                 false,
                 false,
             ))
-            .expect("chat.postMessage should be allowed");
+            .expect("incoming webhook should be allowed");
         assert_eq!(ok, DigestSendOutcome::Sent { status: 200 });
         assert_eq!(mock.recorded().len(), 1);
     }

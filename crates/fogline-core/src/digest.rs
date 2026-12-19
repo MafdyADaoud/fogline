@@ -93,7 +93,6 @@ mod tests {
     use super::*;
     use crate::policy::QuietHoursPolicy;
 
-    // 2026-12-14T00:00:00Z is Monday (verified: 20798 days after 1970-01-01 Thursday; 20798 % 7 == 4? Let's compute in test helper).
     const fn unix_days(days_since_epoch: i64, hour: i64) -> i64 {
         days_since_epoch * SECONDS_PER_DAY + hour * SECONDS_PER_HOUR
     }
