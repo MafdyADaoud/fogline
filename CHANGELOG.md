@@ -16,6 +16,10 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 - `fogline-core`, `fogline`: team-level weekly Slack digest (`fogline digest`) with `notify.quiet_hours` (`start_hour: 18`, `end_hour: 9`, `utc_offset_minutes: 0` defaults, range-checked and `#[serde(default)]` for backwards compatibility), pure `evaluate_digest_schedule` respecting `working_week` and quiet hours using integer UTC math, Slack Block Kit payload containing aggregate metrics only (no names, emails, individual scores or snippets), and webhook origin validation (#22).
 - `fogline-core`, `fogline-store`, `fogline`: merge gates (`fogline gate`) publishing check runs for `off`, `advisory`, `soft_block`, and `hard_block` modes, `/fogline bypass <reason>` handling with trusted role verification and append-only `audit_log` persistence (`gate_bypass` / `gate_bypass_rejected`), and `fogline policy simulate --days 30` evaluating history with the same pure `evaluate_gate` engine (#20).
 
+### Fixed
+
+- `fogline scan` no longer overwrites self-check scores: it reads back graded signals that git history can't rebuild and scores them with the same time and change decay, and the self-check recompute now applies change decay from a new `module_churn` table (`0003_module_churn.sql`) instead of ignoring it, so both compute the same score for the same evidence.
+
 ## [0.1.0] - 2026-12-16
 
 First public pre-release: the local CLI (`fogline scan`, `fogline map`, `fogline policy`), prebuilt signed binaries on GitHub Releases, and the crates on crates.io.

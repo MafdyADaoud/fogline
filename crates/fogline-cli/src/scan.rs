@@ -13,8 +13,8 @@ use fogline_core::{
 use fogline_git::{AttributionSource, CommitStats, WalkOptions, list_tracked_files, walk_history};
 use fogline_parse::{ModuleInfo, scan_modules, scan_modules_from_files};
 use fogline_store::{
-    CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord, MemberRole, ModuleRecord,
-    RepoRecord, ScanWriter, SignalRecord, SqliteStore,
+    CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord, MemberRole,
+    ModuleChurnRecord, ModuleRecord, RepoRecord, ScanWriter, SignalRecord, SqliteStore,
 };
 
 use crate::glob::glob_match;
@@ -135,8 +135,23 @@ pub fn run_scan_pipeline(
         walk_history(repo_path, &WalkOptions { rev: "HEAD".to_string(), since_unix_secs })
             .with_context(|| format!("failed to walk git history in `{}`", repo_path.display()))?;
 
-    let (inputs, accum, commit_signals) =
-        build_module_inputs(&parsed_modules, &commits, policy, now_secs);
+    let repo_name = repo_path
+        .canonicalize()
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "repository".to_string());
+    let canonical_root = repo_path
+        .canonicalize()
+        .unwrap_or_else(|_| repo_path.to_path_buf())
+        .to_string_lossy()
+        .into_owned();
+    let default_dir = repo_path.join(".fogline");
+    let default_db = default_dir.join("fogline.db");
+    let target_db = db_path.unwrap_or(&default_db);
+    let recorded = load_recorded_signals(target_db, &repo_id_for(&repo_name, &canonical_root))?;
+
+    let (inputs, accum, commit_signals, churn) =
+        build_module_inputs(&parsed_modules, &commits, &recorded, policy, now_secs);
     let report = evaluate_repo(&inputs, &policy.scoring);
 
     let mut scanned_modules = Vec::with_capacity(parsed_modules.len());
@@ -171,12 +186,6 @@ pub fn run_scan_pipeline(
     let total_lines_added = ai_lines + human_lines + unknown_lines;
     let ai_share = ratio_u64(ai_lines, total_lines_added);
 
-    let repo_name = repo_path
-        .canonicalize()
-        .ok()
-        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| "repository".to_string());
-
     let summary = ScanSummary {
         repo_name: repo_name.clone(),
         commits_scanned: commits.len(),
@@ -193,21 +202,18 @@ pub fn run_scan_pipeline(
     };
 
     if persist {
-        let default_dir = repo_path.join(".fogline");
-        let default_db = default_dir.join("fogline.db");
         if db_path.is_none() {
             ignore_state_dir(&default_dir)?;
         }
-        let target_db = db_path.unwrap_or(&default_db);
         persist_scan_sqlite(
             target_db,
-            repo_path,
+            canonical_root,
             &repo_name,
             policy,
             &parsed_modules,
             &commits,
             &report,
-            &commit_signals,
+            &ScanEvidence { history: &commit_signals, recorded: &recorded, churn: &churn },
             now_secs,
         )?;
     }
@@ -244,6 +250,35 @@ struct LineDelta {
     churn: u64,
 }
 
+/// A signal from the signal log that history can't rebuild (a self-check today), read back so
+/// a scan scores the same evidence a self-check recompute does instead of overwriting it.
+struct RecordedSignal {
+    member_id: String,
+    /// Email of the member, used as the scoring key alongside commit authors.
+    member_email: String,
+    /// Root path of the module the signal is about.
+    module_root: String,
+    kind: SignalKind,
+    quality: f64,
+    occurred_at: i64,
+}
+
+/// Lines one commit changed in one module (added plus deleted).
+struct ChurnEvent {
+    module_idx: usize,
+    sha: String,
+    author_email: String,
+    committed_at: i64,
+    churn: u64,
+}
+
+/// Everything a scan writes about who engaged with which module.
+struct ScanEvidence<'a> {
+    history: &'a [PendingSignal],
+    recorded: &'a [RecordedSignal],
+    churn: &'a [ChurnEvent],
+}
+
 struct PendingSignal {
     member_email: String,
     module_idx: usize,
@@ -257,9 +292,10 @@ struct PendingSignal {
 fn build_module_inputs(
     modules: &[ModuleInfo],
     commits: &[CommitStats],
+    recorded: &[RecordedSignal],
     policy: &Policy,
     now_secs: i64,
-) -> (Vec<ModuleInput>, Vec<ModuleAccum>, Vec<PendingSignal>) {
+) -> (Vec<ModuleInput>, Vec<ModuleAccum>, Vec<PendingSignal>, Vec<ChurnEvent>) {
     let mut file_to_module: BTreeMap<&str, usize> = BTreeMap::new();
     let mut root_prefixes: Vec<(&str, usize)> = Vec::with_capacity(modules.len());
     for (idx, m) in modules.iter().enumerate() {
@@ -282,10 +318,115 @@ fn build_module_inputs(
         .collect();
 
     accumulate_module_churn(commits, &file_to_module, &root_prefixes, &mut accum);
-    let (per_module_member_signals, pending_signals) =
+    let (mut per_module_member_signals, pending_signals) =
         collect_commit_signals(modules, commits, &file_to_module, &root_prefixes, &accum, now_secs);
+    let churn = collect_churn_events(commits, &file_to_module, &root_prefixes);
+    add_recorded_signals(modules, recorded, &churn, now_secs, &mut per_module_member_signals);
     let inputs = assemble_inputs(modules, &accum, &per_module_member_signals, policy);
-    (inputs, accum, pending_signals)
+    (inputs, accum, pending_signals, churn)
+}
+
+/// Per-commit, per-module churn, oldest commit first.
+fn collect_churn_events(
+    commits: &[CommitStats],
+    file_to_module: &BTreeMap<&str, usize>,
+    root_prefixes: &[(&str, usize)],
+) -> Vec<ChurnEvent> {
+    let mut events = Vec::new();
+    for commit in commits.iter().rev() {
+        let mut per_module: BTreeMap<usize, u64> = BTreeMap::new();
+        for file in &commit.files {
+            let Some(idx) = resolve_module_idx(&file.path, file_to_module, root_prefixes) else {
+                continue;
+            };
+            *per_module.entry(idx).or_default() += file.lines_added + file.lines_deleted;
+        }
+        for (module_idx, churn) in per_module {
+            events.push(ChurnEvent {
+                module_idx,
+                sha: commit.sha.clone(),
+                author_email: commit.author_email.clone(),
+                committed_at: commit.committed_at,
+                churn,
+            });
+        }
+    }
+    events
+}
+
+/// Lines changed in module `module_idx` strictly after `since` by authors other than `email`
+/// (compared without case, as the self-check flow stores emails in lower case).
+fn others_churn_after(churn: &[ChurnEvent], module_idx: usize, email: &str, since: i64) -> u64 {
+    churn
+        .iter()
+        .filter(|e| {
+            e.module_idx == module_idx
+                && e.committed_at > since
+                && !e.author_email.eq_ignore_ascii_case(email)
+        })
+        .map(|e| e.churn)
+        .sum()
+}
+
+/// Add recorded (non-history) signals to the scoring input with the same time and change
+/// decay as history signals. Signals on modules that no longer exist are skipped.
+fn add_recorded_signals(
+    modules: &[ModuleInfo],
+    recorded: &[RecordedSignal],
+    churn: &[ChurnEvent],
+    now_secs: i64,
+    per_module_member_signals: &mut [BTreeMap<String, Vec<Signal>>],
+) {
+    let module_idx: BTreeMap<&str, usize> =
+        modules.iter().enumerate().map(|(idx, m)| (m.root_path.as_str(), idx)).collect();
+    for sig in recorded {
+        let Some(&idx) = module_idx.get(sig.module_root.as_str()) else { continue };
+        #[allow(clippy::cast_precision_loss)]
+        let age_days = ((now_secs.saturating_sub(sig.occurred_at)).max(0) as f64) / SECONDS_PER_DAY;
+        per_module_member_signals[idx].entry(sig.member_email.clone()).or_default().push(Signal {
+            kind: sig.kind,
+            quality: sig.quality,
+            age_days,
+            lines_changed_since: others_churn_after(churn, idx, &sig.member_email, sig.occurred_at),
+        });
+    }
+}
+
+/// Read graded signals that history can't rebuild from an existing scan database.
+///
+/// Returns nothing when the database or the repository row doesn't exist yet, so a first scan
+/// never creates a database as a side effect.
+fn load_recorded_signals(db_path: &Path, repo_id: &str) -> Result<Vec<RecordedSignal>> {
+    if !db_path.is_file() {
+        return Ok(Vec::new());
+    }
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    rt.block_on(async {
+        let store = SqliteStore::open_path(db_path)
+            .await
+            .with_context(|| format!("failed to open scan database `{}`", db_path.display()))?;
+        let module_prefix = format!("mod:{repo_id}:");
+        let mut emails: BTreeMap<String, Option<String>> = BTreeMap::new();
+        let mut out = Vec::new();
+        for row in store.list_signals_outside_history(repo_id).await? {
+            let Some(quality) = row.quality else { continue };
+            let Some(module_root) = row.module_id.strip_prefix(&module_prefix) else { continue };
+            if !emails.contains_key(&row.member_id) {
+                let email = store.get_member(&row.member_id).await?.map(|m| m.email);
+                emails.insert(row.member_id.clone(), email);
+            }
+            let Some(Some(member_email)) = emails.get(&row.member_id) else { continue };
+            out.push(RecordedSignal {
+                member_id: row.member_id.clone(),
+                member_email: member_email.clone(),
+                module_root: module_root.to_string(),
+                kind: row.kind,
+                quality,
+                occurred_at: row.occurred_at,
+            });
+        }
+        Ok(out)
+    })
 }
 
 fn accumulate_module_churn(
@@ -515,13 +656,13 @@ fn resolve_module_idx(
 #[allow(clippy::too_many_arguments)]
 fn persist_scan_sqlite(
     db_path: &Path,
-    repo_path: &Path,
+    canonical_root: String,
     repo_name: &str,
     policy: &Policy,
     modules: &[ModuleInfo],
     commits: &[CommitStats],
     report: &RepoScoreReport,
-    signals: &[PendingSignal],
+    evidence: &ScanEvidence<'_>,
     now_secs: i64,
 ) -> Result<()> {
     if let Some(parent) = db_path.parent()
@@ -531,12 +672,6 @@ fn persist_scan_sqlite(
             format!("failed to create database directory `{}`", parent.display())
         })?;
     }
-    let canonical_root = repo_path
-        .canonicalize()
-        .unwrap_or_else(|_| repo_path.to_path_buf())
-        .to_string_lossy()
-        .into_owned();
-
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     rt.block_on(persist_scan_async(
         db_path,
@@ -546,7 +681,7 @@ fn persist_scan_sqlite(
         modules,
         commits,
         report,
-        signals,
+        evidence,
         now_secs,
     ))?;
     Ok(())
@@ -561,7 +696,7 @@ async fn persist_scan_async(
     modules: &[ModuleInfo],
     commits: &[CommitStats],
     report: &RepoScoreReport,
-    signals: &[PendingSignal],
+    evidence: &ScanEvidence<'_>,
     now_secs: i64,
 ) -> Result<()> {
     let store = SqliteStore::open_path(db_path).await?;
@@ -597,6 +732,9 @@ async fn persist_scan_async(
             .await?;
         member_ids.insert(commit.author_email.clone(), id);
     }
+    for sig in evidence.recorded {
+        member_ids.entry(sig.member_email.clone()).or_insert_with(|| sig.member_id.clone());
+    }
 
     let mut module_ids = Vec::with_capacity(modules.len());
     for (m, mr) in modules.iter().zip(report.modules.iter()) {
@@ -623,7 +761,7 @@ async fn persist_scan_async(
         &module_ids,
         commits,
         report,
-        signals,
+        evidence,
         now_secs,
     )
     .await?;
@@ -652,7 +790,7 @@ async fn persist_commits_and_signals(
     module_ids: &[String],
     commits: &[CommitStats],
     report: &RepoScoreReport,
-    signals: &[PendingSignal],
+    evidence: &ScanEvidence<'_>,
     now_secs: i64,
 ) -> Result<()> {
     for commit in commits {
@@ -676,8 +814,24 @@ async fn persist_commits_and_signals(
             .await?;
     }
 
+    for event in evidence.churn {
+        store
+            .upsert_module_churn(&ModuleChurnRecord {
+                module_id: module_ids[event.module_idx].clone(),
+                sha: event.sha.clone(),
+                author_member_id: member_ids.get(&event.author_email).cloned(),
+                committed_at: event.committed_at,
+                churn: event.churn,
+            })
+            .await?;
+    }
+
     let mut signal_counts: BTreeMap<(String, String), u32> = BTreeMap::new();
-    for sig in signals {
+    for sig in evidence.recorded {
+        let module_id = format!("mod:{repo_id}:{}", sig.module_root);
+        *signal_counts.entry((sig.member_id.clone(), module_id)).or_insert(0) += 1;
+    }
+    for sig in evidence.history {
         let Some(member_id) = member_ids.get(&sig.member_email) else { continue };
         let module_id = &module_ids[sig.module_idx];
         *signal_counts.entry((member_id.clone(), module_id.clone())).or_insert(0) += 1;
@@ -865,7 +1019,8 @@ mod tests {
     fn score_of(lines: u64, oldest_first: &[CommitStats], email: &str) -> f64 {
         let policy = Policy::default();
         let newest_first: Vec<CommitStats> = oldest_first.iter().rev().cloned().collect();
-        let (inputs, _, _) = build_module_inputs(&[module(lines)], &newest_first, &policy, NOW);
+        let (inputs, _, _, _) =
+            build_module_inputs(&[module(lines)], &newest_first, &[], &policy, NOW);
         let report = evaluate_repo(&inputs, &policy.scoring);
         report.modules[0].member_scores.get(email).copied().unwrap_or(0.0)
     }
