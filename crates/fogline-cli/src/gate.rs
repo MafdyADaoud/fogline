@@ -96,8 +96,8 @@ pub struct GateOutcome {
     pub conclusion: CheckConclusion,
     /// Published check run ID (`None` in dry-run mode).
     pub check_run_id: Option<String>,
-    /// Audit log entry ID written for a bypass attempt, if any.
-    pub audit_log_id: Option<String>,
+    /// Audit log entry IDs written for bypass attempts, newest first (empty when none).
+    pub audit_log_ids: Vec<String>,
     /// Pull request head commit SHA.
     pub head_sha: String,
 }
@@ -134,20 +134,15 @@ pub async fn run_gate_check<P: CodePlatform>(
         || compute_pr_ai_share(options.repo_root.as_deref(), &pr.base_sha, &pr.head_sha),
         |s| s.clamp(0.0, 1.0),
     );
-    let self_check_passed = store
-        .has_completed_self_check(&format!("pr:{}", pr.number))
-        .await
-        .context("failed to query self-check completion status")?;
-
-    let latest_bypass = comments.iter().rev().find_map(parse_bypass_command);
-    let bypass_input = latest_bypass.as_ref().map(|cmd| {
-        let role = resolve_actor_role(&cmd.actor_login, &options.role_map);
-        GateBypassInput {
-            actor_login: cmd.actor_login.clone(),
-            actor_role: role,
-            reason: cmd.reason.clone(),
-        }
-    });
+    // Only a self-check stored for this same repository counts; without a local checkout there
+    // is nothing to match against, so the gate stays closed.
+    let self_check_passed = match options.repo_root.as_deref().map(canonical_root_string) {
+        Some(root) => store
+            .has_completed_self_check(&root, &format!("pr:{}", pr.number))
+            .await
+            .context("failed to query self-check completion status")?,
+        None => false,
+    };
 
     let input_without_bypass = PrGateInput {
         changed_files: changed_files.clone(),
@@ -157,31 +152,48 @@ pub async fn run_gate_check<P: CodePlatform>(
         bypass: None,
     };
     let baseline = evaluate_gate(policy, &input_without_bypass);
-    let decision = evaluate_gate(
-        policy,
-        &PrGateInput { bypass: bypass_input.clone(), ..input_without_bypass },
-    );
 
-    let audit_log_id = match (latest_bypass.as_ref(), bypass_input.as_ref()) {
-        (Some(cmd), Some(bp))
-            if decision.bypass_accepted || decision.bypass_rejected_reason.is_some() =>
-        {
-            Some(
-                record_bypass_audit(
-                    store,
-                    pr_ref,
-                    &pr.head_sha,
-                    cmd,
-                    bp,
-                    &baseline,
-                    &decision,
-                    options.now_secs,
-                )
-                .await?,
-            )
+    // Evaluate every `/fogline bypass` comment, newest first. Each attempt on a blocking gate is
+    // audited, and the newest authorized one wins, so a later unauthorized comment can't cancel
+    // a lead's bypass and no attempt goes unrecorded.
+    let bypass_cmds: Vec<_> = comments.iter().rev().filter_map(parse_bypass_command).collect();
+    let mut audit_log_ids = Vec::new();
+    let mut accepted: Option<GateDecision> = None;
+    let mut newest_rejected: Option<GateDecision> = None;
+    for cmd in &bypass_cmds {
+        let bp = GateBypassInput {
+            actor_login: cmd.actor_login.clone(),
+            actor_role: resolve_actor_role(&cmd.actor_login, &options.role_map),
+            reason: cmd.reason.clone(),
+        };
+        let attempt = evaluate_gate(
+            policy,
+            &PrGateInput { bypass: Some(bp.clone()), ..input_without_bypass.clone() },
+        );
+        if !attempt.bypass_accepted && attempt.bypass_rejected_reason.is_none() {
+            // The gate isn't blocking, so there is nothing to bypass.
+            continue;
         }
-        _ => None,
-    };
+        audit_log_ids.push(
+            record_bypass_audit(
+                store,
+                pr_ref,
+                &pr.head_sha,
+                cmd,
+                &bp,
+                &baseline,
+                &attempt,
+                options.now_secs,
+            )
+            .await?,
+        );
+        if attempt.bypass_accepted {
+            accepted.get_or_insert(attempt);
+        } else {
+            newest_rejected.get_or_insert(attempt);
+        }
+    }
+    let decision = accepted.or(newest_rejected).unwrap_or(baseline);
 
     let conclusion = map_check_conclusion(decision.check_conclusion);
     let check_run_id = if options.dry_run {
@@ -205,7 +217,7 @@ pub async fn run_gate_check<P: CodePlatform>(
         Some(published.id)
     };
 
-    Ok(GateOutcome { decision, conclusion, check_run_id, audit_log_id, head_sha: pr.head_sha })
+    Ok(GateOutcome { decision, conclusion, check_run_id, audit_log_ids, head_sha: pr.head_sha })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -407,6 +419,11 @@ fn insert_role_entry(map: &mut BTreeMap<String, String>, entry: &str) -> Result<
     Ok(())
 }
 
+/// The repo root string that `fogline scan` and `fogline check` store in `repos.root_path`.
+fn canonical_root_string(path: &Path) -> String {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().into_owned()
+}
+
 fn total_changed_lines(pr: &PullRequest, files: &[ChangedFile]) -> u64 {
     let from_files = files
         .iter()
@@ -470,7 +487,7 @@ fn print_gate_outcome(outcome: &GateOutcome) {
         short_sha(&outcome.head_sha),
     );
     println!("  {}", outcome.decision.reason);
-    if let Some(id) = &outcome.audit_log_id {
+    for id in &outcome.audit_log_ids {
         println!("  audit_log: {id}");
     }
     if let Some(check_id) = &outcome.check_run_id {
@@ -726,7 +743,7 @@ mod tests {
         .expect("run gate rejected");
         assert_eq!(rejected.conclusion, CheckConclusion::Failure);
         assert!(!rejected.decision.bypass_accepted);
-        assert!(rejected.audit_log_id.is_some());
+        assert_eq!(rejected.audit_log_ids.len(), 1);
 
         // Trusted lead bypass succeeds and is logged as `gate_bypass`.
         let lead_platform = MockPlatform {
@@ -777,6 +794,59 @@ mod tests {
             logs[1].after_json.as_deref().is_some_and(|j| j.contains("incident #101 rollback"))
         );
         assert!(logs[1].after_json.as_deref().is_some_and(|j| j.contains("payments-gate")));
+    }
+
+    #[tokio::test]
+    async fn later_unauthorized_bypass_neither_cancels_a_lead_bypass_nor_skips_the_audit() {
+        let store = SqliteStore::open_in_memory().await.expect("open store");
+        let policy = sample_policy(GateMode::HardBlock);
+        let pr_ref = PullRequestRef { repo: RepoRef::parse("acme/api").expect("repo"), number: 42 };
+        let comment = |id: &str, login: &str, body: &str| PrComment {
+            id: id.into(),
+            author_login: login.into(),
+            body: body.into(),
+            html_url: None,
+            created_at: None,
+            updated_at: None,
+        };
+        let platform = MockPlatform {
+            pr: sample_pr(120, 0),
+            files: vec![ChangedFile {
+                path: "src/payments/charge.rs".into(),
+                previous_path: None,
+                status: fogline_platforms::FileChangeStatus::Modified,
+                additions: 120,
+                deletions: 0,
+                patch: None,
+            }],
+            comments: vec![
+                comment("c1", "dana", "/fogline bypass incident #7 rollback"),
+                comment("c2", "sam", "/fogline bypass me too"),
+            ],
+            published: Arc::new(Mutex::new(Vec::new())),
+        };
+        let outcome = run_gate_check(
+            &platform,
+            &store,
+            &policy,
+            &pr_ref,
+            &GateOptions {
+                now_secs: 1_700_000_000,
+                ai_share_override: Some(0.6),
+                role_map: BTreeMap::from([("dana".to_string(), "lead".to_string())]),
+                ..GateOptions::default()
+            },
+        )
+        .await
+        .expect("run gate");
+        assert!(outcome.decision.bypass_accepted, "{:?}", outcome.decision);
+        assert_eq!(outcome.conclusion, CheckConclusion::Success);
+        assert_eq!(outcome.audit_log_ids.len(), 2);
+        let logs = store.list_audit_logs(Some("acme/api#42")).await.expect("logs");
+        let mut actions: Vec<_> =
+            logs.iter().map(|l| (l.actor_id.as_str(), l.action.as_str())).collect();
+        actions.sort_unstable();
+        assert_eq!(actions, [("dana", "gate_bypass"), ("sam", "gate_bypass_rejected")]);
     }
 
     #[tokio::test]

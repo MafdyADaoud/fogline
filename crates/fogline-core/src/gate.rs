@@ -313,6 +313,13 @@ fn evaluate_blocking_gate(
 }
 
 fn validate_bypass(rule: &GateRule, bypass: &GateBypassInput) -> Result<(), String> {
+    // Fail closed: a blocking gate can be waived only when its rule says who may waive it.
+    if rule.bypass.is_none() {
+        return Err(format!(
+            "gate `{}` does not allow bypass (its rule has no `bypass:` block)",
+            rule.name
+        ));
+    }
     let reason_trimmed = bypass.reason.trim();
     if reason_trimmed.is_empty() {
         let requires_flag = rule.bypass.as_ref().is_some_and(|b| b.reason_required);
@@ -473,6 +480,27 @@ mod tests {
         let empty = evaluate_gate(&policy, &base_input(&[], 0, 0.0));
         assert_eq!(empty.matched_rule, None);
         assert_eq!(empty.verdict, GateVerdict::Pass);
+    }
+
+    #[test]
+    fn blocking_rule_without_bypass_block_cannot_be_bypassed() {
+        let policy = policy_with_rules(vec![GateRule {
+            name: "no-bypass".to_string(),
+            paths: vec!["**".to_string()],
+            when: None,
+            mode: GateMode::HardBlock,
+            bypass: None,
+        }]);
+        let mut input = base_input(&["src/lib.rs"], 10, 0.0);
+        input.bypass = Some(GateBypassInput {
+            actor_login: "pat".to_string(),
+            actor_role: "admin".to_string(),
+            reason: "please".to_string(),
+        });
+        let d = evaluate_gate(&policy, &input);
+        assert_eq!(d.verdict, GateVerdict::HardBlock);
+        assert!(!d.bypass_accepted);
+        assert!(d.bypass_rejected_reason.as_deref().is_some_and(|r| r.contains("does not allow")));
     }
 
     #[test]

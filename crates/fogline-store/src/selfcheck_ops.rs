@@ -263,20 +263,27 @@ impl SqliteStore {
         }))
     }
 
-    /// Return whether at least one completed self-check exists for `pr_or_session_ref`.
+    /// Whether a self-check for `pr_or_session_ref` was completed in the repository stored with
+    /// `repo_root_path` (the same root string `fogline scan` and `fogline check` write).
     ///
-    /// Exposes only a boolean gate signal — never answers, feedback, grade, or member identity.
+    /// Scoped to one repository, so a shared database never lets `pr:5` in one repo satisfy the
+    /// gate on `pr:5` in another. Returns no grade, answers or member data.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::Database`] if querying `SQLite` fails.
+    /// Returns [`StoreError`] if querying `SQLite` fails.
     pub async fn has_completed_self_check(
         &self,
+        repo_root_path: &str,
         pr_or_session_ref: &str,
     ) -> Result<bool, StoreError> {
         let row = sqlx::query(
-            "SELECT 1 FROM self_checks WHERE pr_or_session_ref = ? AND status = ? LIMIT 1",
+            "SELECT 1 FROM self_checks sc
+             JOIN repos r ON r.id = sc.repo_id
+             WHERE r.root_path = ? AND sc.pr_or_session_ref = ? AND sc.status = ?
+             LIMIT 1",
         )
+        .bind(repo_root_path)
         .bind(pr_or_session_ref)
         .bind(SelfCheckStatus::Completed.as_str())
         .fetch_optional(self.pool())
