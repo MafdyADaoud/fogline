@@ -11,6 +11,7 @@ mod models;
 mod profile_ops;
 mod selfcheck_ops;
 mod sqlite;
+mod team_ops;
 
 pub use fogline_core as core;
 
@@ -25,3 +26,4 @@ pub use models::{
     SignalRecord, ViewerContext, VisibleKnowledgeEntry, VisibleScore,
 };
 pub use sqlite::{ScanWriter, SqliteStore};
+pub use team_ops::TeamModuleHealthRow;

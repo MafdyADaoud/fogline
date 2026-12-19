@@ -19,6 +19,10 @@ type HmacSha256 = Hmac<Sha256>;
 /// Default OAuth scope required to call read-only MCP endpoints.
 pub const DEFAULT_REQUIRED_SCOPE: &str = "mcp:read";
 
+/// Default OAuth scope required to invoke state-changing MCP write tools (`record_decision`,
+/// `teach_back`).
+pub const DEFAULT_WRITE_SCOPE: &str = "mcp:write";
+
 /// Configuration for verifying OAuth bearer access tokens on Streamable HTTP.
 #[derive(Clone)]
 pub struct OAuthConfig {
@@ -283,10 +287,14 @@ pub fn verify_bearer_jwt(
 pub fn protected_resource_metadata(cfg: &OAuthConfig) -> Value {
     let auth_servers: Vec<&str> =
         if cfg.issuer.trim().is_empty() { Vec::new() } else { vec![cfg.issuer.as_str()] };
+    let mut scopes = vec![cfg.required_scope.as_str()];
+    if cfg.required_scope != DEFAULT_WRITE_SCOPE {
+        scopes.push(DEFAULT_WRITE_SCOPE);
+    }
     json!({
         "resource": cfg.resource_url,
         "authorization_servers": auth_servers,
-        "scopes_supported": [cfg.required_scope],
+        "scopes_supported": scopes,
         "bearer_methods_supported": ["header"],
     })
 }

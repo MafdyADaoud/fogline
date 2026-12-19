@@ -176,7 +176,7 @@ async fn setup_state(consent: VisibilityLevel, policy_vis: VisibilityLevel) -> M
     };
     let policy =
         resolve_policy(Preset::Balanced, &[(PolicySource::Repo, layer)], None).expect("policy");
-    McpServerState { store, repo_id, repo_root: None, policy, knowledge_key: key }
+    McpServerState { store, repo_id, repo_root: None, policy, knowledge_key: key, llm: None }
 }
 
 async fn call_stdio_tool(
