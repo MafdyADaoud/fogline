@@ -1,11 +1,13 @@
 //! # fogline-mcp
 //!
-//! Model Context Protocol (`2025-03-26`) server for Fogline (`P3-06`).
+//! Model Context Protocol server for Fogline (`P3-06`), built on [`rmcp`]. It speaks every
+//! revision `rmcp` knows, up to `2026-07-28`; clients that `initialize` get `2025-11-25` or the
+//! older revision they asked for.
 //!
 //! Exposes the 5 v1 read tools (`who_understands`, `module_brief`, `coverage_risk`,
 //! `my_learning_path`, `search_knowledge`), resources (`fogline://module/{id}`,
 //! `fogline://policy/resolved?path=...`), and prompts (`review-with-fogline`, `onboard-me`) over
-//! line-delimited stdio (for Claude Code and local agents) and Streamable HTTP with `HS256` OAuth
+//! newline-delimited stdio (for Claude Code and local agents) and Streamable HTTP with `HS256` OAuth
 //! bearer JWT verification and RFC 9728 protected-resource metadata.
 //!
 //! All individual data passes through `fogline-store`'s visibility checks (`visible_scores`,
@@ -26,6 +28,6 @@ pub use auth::{
 };
 pub use error::McpError;
 pub use http::{HttpServerState, serve_http};
-pub use protocol::PROTOCOL_VERSION;
-pub use server::{handle_jsonrpc_value, serve_stdio};
+pub use protocol::{INITIALIZE_PROTOCOL_VERSION, PROTOCOL_VERSION};
+pub use server::{FoglineMcp, serve_stdio};
 pub use tools::{McpServerState, parse_paths_from_diff};

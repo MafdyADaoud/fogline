@@ -18,6 +18,10 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 - `fogline-core`, `fogline-wasm`, `fogline-store`, `fogline`: XP and levels (`fogline-core::xp`, `xpReport` in WASM) with a new `game.xp` policy section, and `fogline profile [--html]`, a private page with your own XP, level and the modules where you're at or above θ, for the repository's git identity only (#23).
 - `fogline-core`: extended `OrgFloor` with `min_tau`, `max_weights` (per `SignalKind`), `max_critical_threshold`, and `required_critical_paths`, rejected non-finite values/bounds in float floor checks, upgraded `schemars` 0.8 → 1.x (JSON Schema Draft 2020-12), and published `org_floor_json_schema()` / `schemas/fogline-org-floor.schema.json` verified by `schema_sync` (#76).
 
+### Changed
+
+- `fogline-mcp`: the MCP server now runs on `rmcp` 3.16 instead of hand-rolled JSON-RPC. It speaks every MCP revision up to `2026-07-28` (stateless requests with per-request `_meta`, no handshake); clients that `initialize` get `2025-11-25` or the older revision they ask for. Streamable HTTP keeps OAuth bearer JWTs, RFC 9728 metadata and the `401`/`403` challenges, adds `Host` validation, binds each session to the token subject that opened it, and serves resource templates on `resources/templates/list`. `DELETE /mcp` now answers `202` instead of `204`.
+
 ### Fixed
 
 - `fogline scan` no longer overwrites self-check scores: it reads back graded signals that git history can't rebuild and scores them with the same time and change decay, and the self-check recompute now applies change decay from a new `module_churn` table (`0003_module_churn.sql`) instead of ignoring it, so both compute the same score for the same evidence.
