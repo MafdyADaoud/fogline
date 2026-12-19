@@ -265,7 +265,7 @@ fn help_lists_only_commands_that_work() {
     let out = Command::new(fogline_bin()).arg("--help").output().expect("run fogline --help");
     assert!(out.status.success());
     let help = String::from_utf8_lossy(&out.stdout);
-    for shown in ["scan", "map", "brief", "check", "policy", "demo"] {
+    for shown in ["scan", "map", "brief", "check", "gate", "policy", "demo"] {
         assert!(help.contains(&format!("  {shown} ")), "`{shown}` missing from help: {help}");
     }
     for hidden in ["mcp", "hook"] {
@@ -736,4 +736,34 @@ fn scan_ignores_untracked_and_gitignored_source_files() {
     assert!(stdout.contains("tracked_mod"), "missing tracked_mod:\n{stdout}");
     assert!(!stdout.contains("untracked_mod"), "untracked_mod leaked:\n{stdout}");
     assert!(!stdout.contains("ignored_mod"), "ignored_mod leaked:\n{stdout}");
+}
+
+#[test]
+fn policy_simulate_reports_aggregate_verdicts_without_author_names() {
+    let repo = materialize_fixture("git-ai-notes");
+    let policy_dir = TempDir::new("simulate-policy");
+    let policy_path = policy_dir.path.join(".fogline.yml");
+    fs::write(
+        &policy_path,
+        "version: 1\npreset: balanced\ngates:\n  - name: ai-hard\n    paths: [\"**\"]\n    when: { ai_share_gte: 0.5 }\n    mode: hard_block\n    bypass: { roles: [lead], reason_required: true }\n",
+    )
+    .expect("write policy");
+
+    let out = Command::new(fogline_bin())
+        .args(["policy", "simulate"])
+        .arg(&repo.path)
+        .args(["--days", "0", "--file"])
+        .arg(&policy_path)
+        .output()
+        .expect("run fogline policy simulate");
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("Gate simulation for"), "stdout: {stdout}");
+    assert!(stdout.contains("ai-hard"), "stdout: {stdout}");
+    assert!(stdout.contains("hard_block:"), "stdout: {stdout}");
+    assert!(stdout.contains("pass:"), "stdout: {stdout}");
+    let lower = stdout.to_lowercase();
+    for needle in ["alice", "bob", "@example.com"] {
+        assert!(!lower.contains(needle), "simulate leaked `{needle}`:\n{stdout}");
+    }
 }

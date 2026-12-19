@@ -1,12 +1,146 @@
-//! `fogline policy validate` and `fogline policy explain` implementations.
+//! `fogline policy validate`, `explain`, and `simulate` implementations.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
-use fogline_core::{PolicyLayer, PolicySource, Preset, ResolvedPolicy, resolve_policy};
+use fogline_core::{
+    GateDecision, GateVerdict, Policy, PolicyLayer, PolicySource, PrGateInput, Preset,
+    ResolvedPolicy, evaluate_gate, resolve_policy,
+};
+use fogline_git::{CommitStats, WalkOptions, walk_history};
 
 use crate::glob::{glob_match, normalize_rel_path};
+
+const SECONDS_PER_DAY: i64 = 86_400;
+
+/// Compute commit/PR AI share matching `fogline scan` (`ai / (ai + human + unknown)`).
+#[must_use]
+pub fn commit_ai_share(ai_lines: u64, human_lines: u64, unknown_lines: u64) -> f64 {
+    let total = ai_lines.saturating_add(human_lines).saturating_add(unknown_lines);
+    if total == 0 {
+        0.0
+    } else {
+        #[allow(clippy::cast_precision_loss)]
+        {
+            ai_lines as f64 / total as f64
+        }
+    }
+}
+
+/// Convert a non-merge [`CommitStats`] entry into a [`PrGateInput`] for simulation or gating.
+#[must_use]
+pub fn commit_to_gate_input(commit: &CommitStats) -> PrGateInput {
+    let changed_files = commit.files.iter().map(|f| f.path.clone()).collect();
+    let changed_lines = commit
+        .files
+        .iter()
+        .fold(0_u64, |acc, f| acc.saturating_add(f.lines_added).saturating_add(f.lines_deleted));
+    let ai_share = commit_ai_share(commit.ai_lines, commit.human_lines, commit.unknown_lines);
+    PrGateInput { changed_files, changed_lines, ai_share, self_check_passed: false, bypass: None }
+}
+
+/// Aggregate summary returned by [`simulate_policy_on_commits`] (no member names or scores).
+#[derive(Debug, Clone)]
+pub struct SimulationReport {
+    /// Total non-merge commits evaluated.
+    pub evaluated_count: usize,
+    /// Per-commit gate decisions in chronological order (for parity verification).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub decisions: Vec<GateDecision>,
+    /// Count of changes with [`GateVerdict::Pass`].
+    pub pass_count: usize,
+    /// Count of changes with [`GateVerdict::Advisory`].
+    pub advisory_count: usize,
+    /// Count of changes with [`GateVerdict::SoftBlock`].
+    pub soft_block_count: usize,
+    /// Count of changes with [`GateVerdict::HardBlock`].
+    pub hard_block_count: usize,
+    /// Count of changes per matched rule name.
+    pub by_rule: BTreeMap<String, usize>,
+}
+
+/// Evaluate `policy.gates` on every non-merge commit using [`evaluate_gate`].
+#[must_use]
+pub fn simulate_policy_on_commits(policy: &Policy, commits: &[CommitStats]) -> SimulationReport {
+    let mut decisions = Vec::new();
+    let mut pass_count = 0_usize;
+    let mut advisory_count = 0_usize;
+    let mut soft_block_count = 0_usize;
+    let mut hard_block_count = 0_usize;
+    let mut by_rule: BTreeMap<String, usize> = BTreeMap::new();
+
+    for commit in commits {
+        // Merge commits carry empty `files` in `fogline-git`; skip them so changes aren't doubled.
+        if commit.files.is_empty() {
+            continue;
+        }
+        let input = commit_to_gate_input(commit);
+        let decision = evaluate_gate(policy, &input);
+        match decision.verdict {
+            GateVerdict::Pass | GateVerdict::Bypassed => pass_count += 1,
+            GateVerdict::Advisory => advisory_count += 1,
+            GateVerdict::SoftBlock => soft_block_count += 1,
+            GateVerdict::HardBlock => hard_block_count += 1,
+        }
+        let rule_label = decision.matched_rule.as_deref().unwrap_or("(none)").to_string();
+        *by_rule.entry(rule_label).or_insert(0) += 1;
+        decisions.push(decision);
+    }
+
+    SimulationReport {
+        evaluated_count: decisions.len(),
+        decisions,
+        pass_count,
+        advisory_count,
+        soft_block_count,
+        hard_block_count,
+        by_rule,
+    }
+}
+
+/// Replay `policy` gates over the last `days` days of git history in `repo_path`.
+///
+/// Output is strictly aggregate — no individual author names, emails, or scores are printed.
+///
+/// # Errors
+///
+/// Returns an error if policy loading or git history traversal fails.
+pub fn run_simulate(repo_path: &Path, file: Option<&Path>, days: u32) -> Result<()> {
+    let resolved = match file {
+        Some(path) => load_policy_file(path)?.1,
+        None => load_repo_policy_or_default(repo_path)?,
+    };
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0_i64, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    let since_unix_secs =
+        (days > 0).then(|| now_secs.saturating_sub(i64::from(days) * SECONDS_PER_DAY));
+    let commits =
+        walk_history(repo_path, &WalkOptions { rev: "HEAD".to_string(), since_unix_secs })
+            .with_context(|| format!("failed to walk git history in `{}`", repo_path.display()))?;
+    let report = simulate_policy_on_commits(&resolved.policy, &commits);
+
+    let window = if days == 0 { "full history".to_string() } else { format!("last {days} day(s)") };
+    println!(
+        "Gate simulation for `{}` ({window}, {} commit(s))",
+        repo_path.display(),
+        report.evaluated_count
+    );
+    println!("  pass:       {}", report.pass_count);
+    println!("  advisory:   {}", report.advisory_count);
+    println!("  soft_block: {}", report.soft_block_count);
+    println!("  hard_block: {}", report.hard_block_count);
+    if !report.by_rule.is_empty() {
+        println!("\nBy matched rule:");
+        for (rule, count) in &report.by_rule {
+            println!("  - {rule}: {count}");
+        }
+    }
+    Ok(())
+}
 
 /// Read and resolve a `.fogline.yml` policy file.
 ///

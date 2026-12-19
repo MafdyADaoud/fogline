@@ -11,8 +11,9 @@ use sqlx::{Row, Transaction};
 
 use crate::error::StoreError;
 use crate::models::{
-    CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord, MemberRole, ModuleRecord,
-    RepoRecord, ScoreScope, SignalRecord, ViewerContext, VisibleScore, can_view_member_score,
+    AuditLogRecord, CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord,
+    MemberRole, ModuleRecord, RepoRecord, ScoreScope, SignalRecord, ViewerContext, VisibleScore,
+    can_view_member_score,
 };
 
 /// Local `SQLite` persistence handle for Fogline CLI and CI-only scans.
@@ -299,13 +300,85 @@ impl SqliteStore {
         Ok(visible)
     }
 
+    /// Append an [`AuditLogRecord`] idempotently by `entry.id`.
+    ///
+    /// Existing audit rows are never overwritten or deleted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the insert fails.
+    pub async fn record_audit_log(&self, entry: &AuditLogRecord) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT OR IGNORE INTO audit_log
+                (id, actor_id, action, target, before_json, after_json, at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&entry.id)
+        .bind(&entry.actor_id)
+        .bind(&entry.action)
+        .bind(&entry.target)
+        .bind(&entry.before_json)
+        .bind(&entry.after_json)
+        .bind(entry.at)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// List audit log entries in chronological order, optionally filtered by exact `target`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn list_audit_logs(
+        &self,
+        target: Option<&str>,
+    ) -> Result<Vec<AuditLogRecord>, StoreError> {
+        let rows = match target {
+            Some(t) => {
+                sqlx::query(
+                    "SELECT id, actor_id, action, target, before_json, after_json, at
+                     FROM audit_log
+                     WHERE target = ?
+                     ORDER BY at ASC, id ASC",
+                )
+                .bind(t)
+                .fetch_all(&self.pool)
+                .await?
+            }
+            None => {
+                sqlx::query(
+                    "SELECT id, actor_id, action, target, before_json, after_json, at
+                     FROM audit_log
+                     ORDER BY at ASC, id ASC",
+                )
+                .fetch_all(&self.pool)
+                .await?
+            }
+        };
+
+        let mut entries = Vec::with_capacity(rows.len());
+        for row in rows {
+            entries.push(AuditLogRecord {
+                id: row.try_get("id")?,
+                actor_id: row.try_get("actor_id")?,
+                action: row.try_get("action")?,
+                target: row.try_get("target")?,
+                before_json: row.try_get("before_json")?,
+                after_json: row.try_get("after_json")?,
+                at: row.try_get("at")?,
+            });
+        }
+        Ok(entries)
+    }
+
     /// Access the underlying `SQLite` pool for sibling store modules.
     pub(crate) const fn pool(&self) -> &SqlitePool {
         &self.pool
     }
 
     /// Count rows in a core table (`repos`, `members`, `modules`, `commits`, `signals`,
-    /// `comprehension_scores`, `self_checks`).
+    /// `comprehension_scores`, `self_checks`, `audit_log`).
     ///
     /// # Errors
     ///
@@ -319,6 +392,7 @@ impl SqliteStore {
             "signals" => "SELECT COUNT(*) AS cnt FROM signals",
             "comprehension_scores" => "SELECT COUNT(*) AS cnt FROM comprehension_scores",
             "self_checks" => "SELECT COUNT(*) AS cnt FROM self_checks",
+            "audit_log" => "SELECT COUNT(*) AS cnt FROM audit_log",
             other => {
                 return Err(StoreError::InvalidValue { field: "table", value: other.to_string() });
             }

@@ -263,6 +263,27 @@ impl SqliteStore {
         }))
     }
 
+    /// Return whether at least one completed self-check exists for `pr_or_session_ref`.
+    ///
+    /// Exposes only a boolean gate signal — never answers, feedback, grade, or member identity.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if querying `SQLite` fails.
+    pub async fn has_completed_self_check(
+        &self,
+        pr_or_session_ref: &str,
+    ) -> Result<bool, StoreError> {
+        let row = sqlx::query(
+            "SELECT 1 FROM self_checks WHERE pr_or_session_ref = ? AND status = ? LIMIT 1",
+        )
+        .bind(pr_or_session_ref)
+        .bind(SelfCheckStatus::Completed.as_str())
+        .fetch_optional(self.pool())
+        .await?;
+        Ok(row.is_some())
+    }
+
     /// Fetch a module record by ID.
     ///
     /// # Errors

@@ -55,7 +55,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
   - One comment per PR, never duplicated; skips PRs below the size threshold
 - [x] **P2-04** Self-check flow: question page, grading, signal, private result
   - Works without a Fogline account via a signed one-time link; answer never shown to anyone else
-- [ ] **P2-05** Merge gates via check runs: off, advisory, soft block, hard block; `/fogline bypass <reason>` command
+- [x] **P2-05** Merge gates via check runs: off, advisory, soft block, hard block; `/fogline bypass <reason>` command
   - Every bypass written to `audit_log`; gate decisions match `fogline policy simulate`
 - [ ] **P2-06** SaaS backbone: Postgres store, Axum API skeleton, worker on a Postgres queue
   - Webhook to briefing posted in under 60 seconds at p95
