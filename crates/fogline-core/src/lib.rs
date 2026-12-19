@@ -18,6 +18,7 @@ pub mod gate;
 pub mod policy;
 pub mod score;
 pub mod signal;
+pub mod xp;
 
 pub use digest::{DigestScheduleDecision, evaluate_digest_schedule};
 pub use gate::{
@@ -27,7 +28,7 @@ pub use gate::{
 pub use policy::{
     CriticalityWeights, OrgFloor, Policy, PolicyError, PolicyLayer, PolicySource, Preset,
     QuietHoursLayer, QuietHoursPolicy, ResolvedPolicy, ScoringConfig, ScoringPolicy,
-    VisibilityLevel, policy_json_schema, policy_layer_json_schema, resolve_policy,
+    VisibilityLevel, XpPolicy, policy_json_schema, policy_layer_json_schema, resolve_policy,
 };
 pub use score::{
     CriticalityInputs, MemberSignals, ModuleInput, ModuleScoreReport, RepoScoreReport,
@@ -36,3 +37,7 @@ pub use score::{
     member_score, score, time_decay, understanding_coverage,
 };
 pub use signal::{Signal, SignalKind};
+pub use xp::{
+    LevelProgress, XpSignal, award_xp, level_for_xp, level_progress, local_day, signal_xp,
+    total_xp, xp_for_level,
+};

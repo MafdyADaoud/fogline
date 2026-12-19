@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::floor::{OrgFloor, PolicyError};
 use super::ranges::check_ranges;
-use super::types::{Policy, PolicyLayer, Preset};
+use super::types::{Policy, PolicyLayer, Preset, XpLayer, XpPolicy};
 use crate::SignalKind;
 
 /// Which configuration layer set a resolved policy value.
@@ -144,6 +144,10 @@ fn initial_provenance(preset: Preset, policy: &Policy) -> BTreeMap<String, Polic
         "game.season_weeks",
         "game.streaks.respect_working_week",
         "game.streaks.grace_days",
+        "game.xp.base",
+        "game.xp.same_day_divisor",
+        "game.xp.level_base",
+        "game.xp.level_exponent",
         "notify.channel",
         "notify.digest",
         "notify.working_week",
@@ -404,6 +408,30 @@ fn apply_scoring_layer(
     }
 }
 
+fn apply_xp_layer(
+    target: &mut XpPolicy,
+    xp: XpLayer,
+    source: &PolicySource,
+    provenance: &mut BTreeMap<String, PolicySource>,
+) {
+    set_opt(&mut target.base, xp.base, "game.xp.base", source, provenance);
+    set_opt(
+        &mut target.same_day_divisor,
+        xp.same_day_divisor,
+        "game.xp.same_day_divisor",
+        source,
+        provenance,
+    );
+    set_opt(&mut target.level_base, xp.level_base, "game.xp.level_base", source, provenance);
+    set_opt(
+        &mut target.level_exponent,
+        xp.level_exponent,
+        "game.xp.level_exponent",
+        source,
+        provenance,
+    );
+}
+
 fn apply_game_notify_data(
     policy: &mut Policy,
     layer: &PolicyLayer,
@@ -441,6 +469,9 @@ fn apply_game_notify_data(
                 source,
                 provenance,
             );
+        }
+        if let Some(xp) = game.xp {
+            apply_xp_layer(&mut policy.game.xp, xp, source, provenance);
         }
     }
 

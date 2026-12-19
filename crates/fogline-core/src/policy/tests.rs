@@ -4,7 +4,7 @@ use super::types::{
     BypassPolicy, CriticalityWeightsLayer, DataLayer, DeploymentMode, DigestCadence, GameLayer,
     GameMode, GateCondition, GateMode, GateRule, LeaderboardMode, LlmLayer, LlmProvider,
     NotifyChannel, NotifyLayer, Platform, QuestionType, ScoringLayer, SelfCheckLayer, StreakLayer,
-    VisibilityLayer, Weekday,
+    VisibilityLayer, Weekday, XpLayer,
 };
 use super::{
     OrgFloor, Policy, PolicyError, PolicyLayer, PolicySource, Preset, ScoringPolicy,
@@ -430,6 +430,7 @@ fn unsupported_version_and_full_layer_serde_round_trip() {
             leaderboards: Some(LeaderboardMode::TeamOnly),
             season_weeks: Some(12),
             streaks: Some(StreakLayer { respect_working_week: Some(true), grace_days: Some(2) }),
+            xp: Some(XpLayer { base: Some(12.0), ..Default::default() }),
         }),
         notify: Some(NotifyLayer {
             channel: Some(NotifyChannel::Slack),
@@ -506,6 +507,13 @@ fn scoring_layer(scoring: ScoringLayer) -> PolicyLayer {
     PolicyLayer { scoring: Some(scoring), ..Default::default() }
 }
 
+fn xp_layer(xp: XpLayer) -> PolicyLayer {
+    PolicyLayer {
+        game: Some(GameLayer { xp: Some(xp), ..Default::default() }),
+        ..Default::default()
+    }
+}
+
 fn out_of_range_cases() -> Vec<(&'static str, PolicyLayer)> {
     let weights = |w: f64| ScoringLayer {
         weights: Some(BTreeMap::from([(SignalKind::AuthoredHuman, w)])),
@@ -557,6 +565,19 @@ fn out_of_range_cases() -> Vec<(&'static str, PolicyLayer)> {
                 }),
                 ..Default::default()
             }),
+        ),
+        ("game.xp.base", xp_layer(XpLayer { base: Some(0.0), ..Default::default() })),
+        (
+            "game.xp.same_day_divisor",
+            xp_layer(XpLayer { same_day_divisor: Some(-1.0), ..Default::default() }),
+        ),
+        (
+            "game.xp.level_base",
+            xp_layer(XpLayer { level_base: Some(f64::NAN), ..Default::default() }),
+        ),
+        (
+            "game.xp.level_exponent",
+            xp_layer(XpLayer { level_exponent: Some(0.5), ..Default::default() }),
         ),
         (
             "selfcheck.questions",

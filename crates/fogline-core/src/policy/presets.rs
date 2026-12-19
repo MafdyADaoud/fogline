@@ -7,7 +7,7 @@ use super::types::{
     DigestCadence, GameMode, GamePolicy, GateCondition, GateMode, GateRule, LeaderboardMode,
     LlmPolicy, LlmProvider, NotifyChannel, NotifyPolicy, Platform, Policy, Preset, QuestionType,
     QuietHoursPolicy, ScoringConfig, SelfCheckPolicy, StreakPolicy, VisibilityLevel,
-    VisibilityPolicy, Weekday,
+    VisibilityPolicy, Weekday, XpPolicy,
 };
 use crate::SignalKind;
 
@@ -84,6 +84,7 @@ impl Policy {
                 leaderboards: LeaderboardMode::TeamOnly,
                 season_weeks: 12,
                 streaks: StreakPolicy { respect_working_week: true, grace_days: 2 },
+                xp: XpPolicy::default(),
             },
             notify: NotifyPolicy {
                 channel: Some(NotifyChannel::Slack),

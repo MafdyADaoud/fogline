@@ -336,7 +336,7 @@ fn git_ok(repo_path: &Path, args: &[&str]) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-fn git_user_email(repo_path: &Path) -> Option<String> {
+pub(crate) fn git_user_email(repo_path: &Path) -> Option<String> {
     let out = Command::new("git")
         .arg("-C")
         .arg(repo_path)
