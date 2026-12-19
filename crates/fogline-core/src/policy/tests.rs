@@ -1119,6 +1119,13 @@ fn floor_required_critical_paths_blocks_removal_and_allows_add() {
     });
     floor.check_layer(&keeps_all, &PolicySource::Repo).expect("keeping all required paths allowed");
 
+    // A different spelling of the same glob still counts as keeping it.
+    let respelled = scoring_layer(ScoringLayer {
+        critical_paths: Some(vec!["./src/payments/**".to_string(), " src/auth/** ".to_string()]),
+        ..Default::default()
+    });
+    floor.check_layer(&respelled, &PolicySource::Repo).expect("equivalent spelling accepted");
+
     // Replacing without one required path but re-adding it in the same layer is allowed.
     let replace_and_readd = scoring_layer(ScoringLayer {
         critical_paths: Some(vec!["src/payments/**".to_string()]),

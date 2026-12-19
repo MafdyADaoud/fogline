@@ -112,6 +112,13 @@ fn source_for(provenance: &BTreeMap<String, PolicySource>, key: &str) -> PolicyS
     provenance.get(key).cloned().unwrap_or(PolicySource::Org)
 }
 
+/// Compare globs the way the matcher sees them (`./src/auth/**`, ` src/auth/** ` and
+/// `src/auth/**` are the same path), so spelling can't satisfy or dodge a required path.
+fn contains_glob(list: &[String], required: &str) -> bool {
+    let want = crate::gate::normalize_rel_path(required.trim());
+    list.iter().any(|g| crate::gate::normalize_rel_path(g.trim()) == want)
+}
+
 fn check_min_f64(
     floor_key: &str,
     floor_name: &str,
@@ -316,7 +323,7 @@ impl OrgFloor {
         {
             let added = scoring.critical_paths_add.as_deref().unwrap_or(&[]);
             for required in &self.required_critical_paths {
-                if !paths.contains(required) && !added.contains(required) {
+                if !contains_glob(paths, required) && !contains_glob(added, required) {
                     return Err(violation(
                         "scoring.critical_paths",
                         source,
@@ -477,7 +484,7 @@ impl OrgFloor {
 
         let paths_source = source_for(provenance, "scoring.critical_paths");
         for required in &self.required_critical_paths {
-            if !policy.scoring.critical_paths.contains(required) {
+            if !contains_glob(&policy.scoring.critical_paths, required) {
                 return Err(violation(
                     "scoring.critical_paths",
                     &paths_source,
