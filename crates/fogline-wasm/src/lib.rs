@@ -6,10 +6,12 @@
 pub use fogline_core as core;
 
 use fogline_core::{
-    ModuleInput, OrgFloor, Policy, PolicyLayer, PolicySource, Preset, ScoringConfig, Signal,
-    evaluate_module as core_evaluate_module, evaluate_repo as core_evaluate_repo,
-    member_score as core_member_score, resolve_policy as core_resolve_policy,
+    LevelProgress, ModuleInput, OrgFloor, Policy, PolicyLayer, PolicySource, Preset, ScoringConfig,
+    Signal, XpSignal, award_xp, evaluate_module as core_evaluate_module,
+    evaluate_repo as core_evaluate_repo, member_score as core_member_score,
+    resolve_policy as core_resolve_policy,
 };
+use serde::Serialize;
 use thiserror::Error;
 use wasm_bindgen::prelude::*;
 
@@ -101,6 +103,29 @@ pub fn resolve_policy_json(
     Ok(serde_json::to_string(&resolved)?)
 }
 
+/// XP for each signal plus the member's level, as returned by [`xp_report_json`].
+#[derive(Debug, Serialize)]
+pub struct XpReport {
+    /// XP each signal earned, in input order.
+    pub awarded: Vec<u64>,
+    /// Lifetime total and level.
+    pub progress: LevelProgress,
+}
+
+/// XP and level for one member's JSON [`XpSignal`]s under a resolved [`Policy`] JSON.
+///
+/// # Errors
+///
+/// Returns [`WasmError::Json`] if either JSON payload is malformed.
+pub fn xp_report_json(signals_json: &str, policy_json: &str) -> Result<String, WasmError> {
+    let signals: Vec<XpSignal> = serde_json::from_str(signals_json)?;
+    let policy: Policy = serde_json::from_str(policy_json)?;
+    let awarded = award_xp(&signals, &policy);
+    let total = awarded.iter().copied().fold(0_u64, u64::saturating_add);
+    let progress = fogline_core::level_progress(total, &policy.game.xp);
+    Ok(serde_json::to_string(&XpReport { awarded, progress })?)
+}
+
 /// Serialize the default Balanced [`ScoringConfig`] to JSON.
 ///
 /// # Errors
@@ -168,4 +193,14 @@ pub fn resolve_policy(
 #[wasm_bindgen(js_name = balancedScoringConfig)]
 pub fn balanced_scoring_config() -> Result<String, JsValue> {
     Ok(balanced_scoring_config_json()?)
+}
+
+/// XP and level for one member's signals from JavaScript/TypeScript.
+///
+/// # Errors
+///
+/// Returns a [`JsValue`] error string if input JSON is invalid.
+#[wasm_bindgen(js_name = xpReport)]
+pub fn xp_report(signals_json: &str, policy_json: &str) -> Result<String, JsValue> {
+    Ok(xp_report_json(signals_json, policy_json)?)
 }

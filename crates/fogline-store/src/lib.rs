@@ -7,6 +7,7 @@ mod churn_ops;
 mod crypto;
 mod error;
 mod models;
+mod profile_ops;
 mod selfcheck_ops;
 mod sqlite;
 

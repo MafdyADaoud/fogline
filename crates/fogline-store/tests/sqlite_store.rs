@@ -454,3 +454,36 @@ async fn module_churn_and_recorded_signals_feed_recomputes() {
     assert_eq!(recorded[0].member_id, bob_id);
     assert_eq!(store.list_signals_outside_history("other-repo").await.expect("list").len(), 0);
 }
+
+#[tokio::test]
+async fn own_signals_never_return_another_members_rows() {
+    let store = SqliteStore::open_in_memory().await.expect("open");
+    let (repo_id, alice_id, bob_id, mod_id) = seed_scan(&store, 1).await;
+    store
+        .record_signal(&SignalRecord {
+            id: "sig:bob".to_string(),
+            member_id: bob_id.clone(),
+            module_id: mod_id.clone(),
+            kind: SignalKind::ExplainBack,
+            quality: Some(1.0),
+            occurred_at: 1_765_000_500,
+            source_ref: "selfcheck:bob:mod".to_string(),
+            evidence_json: "{}".to_string(),
+        })
+        .await
+        .expect("bob signal");
+
+    // Even an admin with public consent everywhere sees only their own signals here.
+    let alice = ViewerContext {
+        member_id: alice_id.clone(),
+        role: MemberRole::Admin,
+        team_member_ids: BTreeSet::from([bob_id.clone()]),
+    };
+    let own = store.own_signals(&alice, &repo_id).await.expect("own signals");
+    assert_eq!(own.len(), 1);
+    assert!(own.iter().all(|s| s.member_id == alice_id));
+    assert_eq!(store.own_signals(&alice, "other-repo").await.expect("other repo").len(), 0);
+
+    assert_eq!(store.member_ids_for_email("ALICE@example.com").await.expect("ids"), vec![alice_id]);
+    assert_eq!(store.member_ids_for_email("nobody@example.com").await.expect("ids").len(), 0);
+}

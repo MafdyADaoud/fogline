@@ -225,7 +225,7 @@ pub fn run_scan_pipeline(
 ///
 /// The database holds every author's email and per-module scores. Without this, a routine
 /// `git add .` would commit individual data into the repository for anyone with read access.
-fn ignore_state_dir(dir: &Path) -> Result<()> {
+pub(crate) fn ignore_state_dir(dir: &Path) -> Result<()> {
     fs::create_dir_all(dir)
         .with_context(|| format!("failed to create state directory `{}`", dir.display()))?;
     let gitignore = dir.join(".gitignore");

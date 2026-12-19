@@ -61,7 +61,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
   - Webhook to briefing posted in under 60 seconds at p95
 - [x] **P2-07** Weekly Slack digest
   - Team-level only; respects quiet hours and working week
-- [ ] **P2-08** XP and a private profile page
+- [x] **P2-08** XP and a private profile page
   - Shows the member's own XP, level, modules above θ; no other member's data
 - [ ] **P2-09** Design-partner rollout and code-free usage telemetry (opt-in)
   - Retention dashboard for the founder: active developers per week, briefing keep-on rate

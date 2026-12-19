@@ -265,7 +265,7 @@ fn help_lists_only_commands_that_work() {
     let out = Command::new(fogline_bin()).arg("--help").output().expect("run fogline --help");
     assert!(out.status.success());
     let help = String::from_utf8_lossy(&out.stdout);
-    for shown in ["scan", "map", "brief", "check", "gate", "digest", "policy", "demo"] {
+    for shown in ["scan", "map", "profile", "brief", "check", "gate", "digest", "policy", "demo"] {
         assert!(help.contains(&format!("  {shown} ")), "`{shown}` missing from help: {help}");
     }
     for hidden in ["mcp", "hook"] {
@@ -766,4 +766,182 @@ fn policy_simulate_reports_aggregate_verdicts_without_author_names() {
     for needle in ["alice", "bob", "@example.com"] {
         assert!(!lower.contains(needle), "simulate leaked `{needle}`:\n{stdout}");
     }
+}
+
+/// Alice writes `src/pay`, Bob writes `src/bob`; both get scores above θ and self-check XP.
+fn seed_two_member_profile_repo() -> (TempDir, PathBuf) {
+    let dir = TempDir::new("profile");
+    let p = &dir.path;
+    run_git(p, &["init", "-q", "-b", "main"]);
+    for (module, name, email) in
+        [("pay", "Alice", "alice@example.com"), ("bob", "Bob Secret", "bob.secret@example.com")]
+    {
+        fs::create_dir_all(p.join(format!("src/{module}"))).expect("mkdir");
+        fs::write(
+            p.join(format!("src/{module}/mod.rs")),
+            "pub fn a() -> u32 { 1 }\npub fn b() -> u32 { 2 }\n",
+        )
+        .expect("write");
+        run_git(p, &["add", "-A"]);
+        run_git(
+            p,
+            &[
+                "-c",
+                &format!("user.name={name}"),
+                "-c",
+                &format!("user.email={email}"),
+                "commit",
+                "-q",
+                "-m",
+                module,
+            ],
+        );
+    }
+    let scan = Command::new(fogline_bin()).arg("scan").arg(p).args(["--months", "0"]).output();
+    let scan = scan.expect("scan");
+    assert!(scan.status.success(), "{}", String::from_utf8_lossy(&scan.stderr));
+    let db = p.join(".fogline/fogline.db");
+    (dir, db)
+}
+
+fn profile_cmd(repo: &Path) -> Command {
+    let mut cmd = Command::new(fogline_bin());
+    cmd.arg("profile")
+        .arg(repo)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    cmd
+}
+
+/// Module ID as `fogline scan` builds it (`repo_id_for`: folder name plus FNV-1a of the
+/// canonical root).
+fn scanned_module_id(repo: &Path, root: &str) -> String {
+    let canonical = repo.canonicalize().expect("canonical");
+    let name = canonical.file_name().expect("name").to_string_lossy().into_owned();
+    let hash = canonical.to_string_lossy().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    format!("mod:repo:{name}:{hash:016x}:{root}")
+}
+
+/// Bob gets lots of self-check XP and a high score; Alice gets one self-check and a score
+/// above θ on her own module.
+fn seed_bob_heavy_alice_light_activity(repo: &Path, db: &Path) {
+    use fogline_store::{ComprehensionScoreRecord, SignalRecord};
+
+    let bob_mod = scanned_module_id(repo, "src/bob");
+    let pay_mod = scanned_module_id(repo, "src/pay");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+    rt.block_on(async {
+        let store = SqliteStore::open_path(db).await.expect("open db");
+        for i in 0..30 {
+            store
+                .record_signal(&SignalRecord {
+                    id: format!("sig:bob:{i}"),
+                    member_id: "member:bob.secret@example.com".into(),
+                    module_id: bob_mod.clone(),
+                    kind: SignalKind::ExplainBack,
+                    quality: Some(1.0),
+                    occurred_at: 1_765_000_000 + i * 86_400,
+                    source_ref: format!("selfcheck:bob{i}:src/bob"),
+                    evidence_json: "{}".into(),
+                })
+                .await
+                .expect("bob signal");
+        }
+        for (member, module, score) in [
+            ("member:bob.secret@example.com", &bob_mod, 0.95),
+            ("member:alice@example.com", &pay_mod, 0.8),
+        ] {
+            store
+                .upsert_score(&ComprehensionScoreRecord {
+                    member_id: member.into(),
+                    module_id: module.clone(),
+                    score,
+                    computed_at: 1,
+                    signal_count: 2,
+                })
+                .await
+                .expect("score");
+        }
+        store
+            .record_signal(&SignalRecord {
+                id: "sig:alice:1".into(),
+                member_id: "member:alice@example.com".into(),
+                module_id: pay_mod.clone(),
+                kind: SignalKind::ExplainBack,
+                quality: Some(1.0),
+                occurred_at: 1_765_000_000,
+                source_ref: "selfcheck:alice1:src/pay".into(),
+                evidence_json: "{}".into(),
+            })
+            .await
+            .expect("alice signal");
+    });
+}
+
+#[test]
+fn profile_shows_only_the_git_identitys_own_xp_level_and_modules() {
+    let (repo, db) = seed_two_member_profile_repo();
+    let p = &repo.path;
+
+    // No git identity: refuse rather than guess.
+    let no_identity = profile_cmd(p).output().expect("profile without identity");
+    assert!(!no_identity.status.success());
+    assert!(String::from_utf8_lossy(&no_identity.stderr).contains("user.email"));
+
+    run_git(p, &["config", "user.email", "ALICE@example.com"]);
+    let before = profile_cmd(p).output().expect("profile before bob's activity");
+    assert!(before.status.success(), "{}", String::from_utf8_lossy(&before.stderr));
+    let before = String::from_utf8_lossy(&before.stdout).into_owned();
+
+    seed_bob_heavy_alice_light_activity(p, &db);
+
+    let out_path = p.join(".fogline/profile.html");
+    let after = profile_cmd(p).arg("--html").output().expect("profile after");
+    assert!(after.status.success(), "{}", String::from_utf8_lossy(&after.stderr));
+    let after = String::from_utf8_lossy(&after.stdout).into_owned();
+    let html = fs::read_to_string(&out_path).expect("read profile.html");
+
+    // Bob's 30 self-checks added nothing to Alice's XP: only her own explain_back did (+9).
+    let xp = |text: &str| -> u64 {
+        let line = text.lines().find(|l| l.starts_with("Level ")).expect("level line");
+        line.split(" · ").nth(1).and_then(|s| s.split(' ').next()).expect("xp").parse().expect("n")
+    };
+    assert_eq!(xp(&after), xp(&before) + 9, "before:\n{before}\nafter:\n{after}");
+    assert!(after.contains("src/pay") && after.contains("0.80"), "{after}");
+    assert!(html.contains("src/pay") && html.contains("ALICE@example.com"), "{html}");
+
+    for (label, text) in [("stdout", &after), ("html", &html)] {
+        let lower = text.to_lowercase();
+        for needle in ["bob", "src/bob", "0.95"] {
+            assert!(!lower.contains(needle), "{label} leaks `{needle}`:\n{text}");
+        }
+    }
+
+    // The page lands in the git-ignored state directory, readable only by its owner.
+    let ignored = Command::new("git")
+        .arg("-C")
+        .arg(p)
+        .args(["check-ignore", "-q", ".fogline/profile.html"])
+        .status()
+        .expect("check-ignore");
+    assert!(ignored.success(), "profile.html must be git-ignored");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = fs::metadata(&out_path).expect("metadata").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+}
+
+#[test]
+fn profile_without_a_scan_database_says_what_to_do() {
+    let dir = TempDir::new("profile-no-db");
+    run_git(&dir.path, &["init", "-q", "-b", "main"]);
+    run_git(&dir.path, &["config", "user.email", "alice@example.com"]);
+    let out = profile_cmd(&dir.path).output().expect("profile");
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("fogline scan"));
+    assert!(!dir.path.join(".fogline/fogline.db").exists(), "profile must not create a database");
 }
