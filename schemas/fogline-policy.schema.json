@@ -1,5 +1,5 @@
 {
-  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "PolicyLayer",
   "description": "Sparse policy layer used in `.fogline.yml`, org/team policies and path overrides.",
   "type": "object",
@@ -8,7 +8,7 @@
       "description": "Partial PR briefing overrides.",
       "anyOf": [
         {
-          "$ref": "#/definitions/BriefingLayer"
+          "$ref": "#/$defs/BriefingLayer"
         },
         {
           "type": "null"
@@ -19,7 +19,7 @@
       "description": "Partial data retention overrides.",
       "anyOf": [
         {
-          "$ref": "#/definitions/DataLayer"
+          "$ref": "#/$defs/DataLayer"
         },
         {
           "type": "null"
@@ -30,7 +30,7 @@
       "description": "Partial gamification overrides.",
       "anyOf": [
         {
-          "$ref": "#/definitions/GameLayer"
+          "$ref": "#/$defs/GameLayer"
         },
         {
           "type": "null"
@@ -44,7 +44,7 @@
         "null"
       ],
       "items": {
-        "$ref": "#/definitions/GateRule"
+        "$ref": "#/$defs/GateRule"
       }
     },
     "gates_add": {
@@ -54,14 +54,14 @@
         "null"
       ],
       "items": {
-        "$ref": "#/definitions/GateRule"
+        "$ref": "#/$defs/GateRule"
       }
     },
     "llm": {
       "description": "Partial LLM overrides.",
       "anyOf": [
         {
-          "$ref": "#/definitions/LlmLayer"
+          "$ref": "#/$defs/LlmLayer"
         },
         {
           "type": "null"
@@ -72,7 +72,7 @@
       "description": "Deployment mode override.",
       "anyOf": [
         {
-          "$ref": "#/definitions/DeploymentMode"
+          "$ref": "#/$defs/DeploymentMode"
         },
         {
           "type": "null"
@@ -83,7 +83,7 @@
       "description": "Partial notification overrides.",
       "anyOf": [
         {
-          "$ref": "#/definitions/NotifyLayer"
+          "$ref": "#/$defs/NotifyLayer"
         },
         {
           "type": "null"
@@ -94,7 +94,7 @@
       "description": "Code hosting platform override.",
       "anyOf": [
         {
-          "$ref": "#/definitions/Platform"
+          "$ref": "#/$defs/Platform"
         },
         {
           "type": "null"
@@ -105,7 +105,7 @@
       "description": "Base preset selected by this layer.",
       "anyOf": [
         {
-          "$ref": "#/definitions/Preset"
+          "$ref": "#/$defs/Preset"
         },
         {
           "type": "null"
@@ -116,7 +116,7 @@
       "description": "Partial scoring overrides.",
       "anyOf": [
         {
-          "$ref": "#/definitions/ScoringLayer"
+          "$ref": "#/$defs/ScoringLayer"
         },
         {
           "type": "null"
@@ -127,7 +127,7 @@
       "description": "Partial self-check overrides.",
       "anyOf": [
         {
-          "$ref": "#/definitions/SelfCheckLayer"
+          "$ref": "#/$defs/SelfCheckLayer"
         },
         {
           "type": "null"
@@ -141,13 +141,13 @@
         "null"
       ],
       "format": "uint32",
-      "minimum": 0.0
+      "minimum": 0
     },
     "visibility": {
       "description": "Partial visibility overrides.",
       "anyOf": [
         {
-          "$ref": "#/definitions/VisibilityLayer"
+          "$ref": "#/$defs/VisibilityLayer"
         },
         {
           "type": "null"
@@ -155,30 +155,24 @@
       ]
     }
   },
-  "definitions": {
+  "$defs": {
     "Answerer": {
       "description": "Who answers self-checks on a pull request.",
       "oneOf": [
         {
           "description": "Pull request author.",
           "type": "string",
-          "enum": [
-            "author"
-          ]
+          "const": "author"
         },
         {
           "description": "Pull request reviewer.",
           "type": "string",
-          "enum": [
-            "reviewer"
-          ]
+          "const": "reviewer"
         },
         {
           "description": "Both author and reviewer.",
           "type": "string",
-          "enum": [
-            "both"
-          ]
+          "const": "both"
         }
       ]
     },
@@ -200,7 +194,7 @@
             "null"
           ],
           "format": "uint32",
-          "minimum": 0.0
+          "minimum": 0
         }
       }
     },
@@ -210,13 +204,13 @@
       "properties": {
         "reason_required": {
           "description": "Whether an audit reason is mandatory on bypass.",
-          "default": false,
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "roles": {
           "description": "Roles permitted to invoke `/fogline bypass <reason>`.",
-          "default": [],
           "type": "array",
+          "default": [],
           "items": {
             "type": "string"
           }
@@ -267,7 +261,7 @@
             "null"
           ],
           "format": "uint32",
-          "minimum": 0.0
+          "minimum": 0
         },
         "store_snippets": {
           "description": "Override snippet storage setting.",
@@ -284,23 +278,17 @@
         {
           "description": "Hosted Fogline `SaaS`.",
           "type": "string",
-          "enum": [
-            "saas"
-          ]
+          "const": "saas"
         },
         {
           "description": "Stateless CI/CLI mode sending no code off the runner.",
           "type": "string",
-          "enum": [
-            "ci_only"
-          ]
+          "const": "ci_only"
         },
         {
           "description": "Self-hosted server mode.",
           "type": "string",
-          "enum": [
-            "self_hosted"
-          ]
+          "const": "self_hosted"
         }
       ]
     },
@@ -310,23 +298,17 @@
         {
           "description": "Digests disabled.",
           "type": "string",
-          "enum": [
-            "off"
-          ]
+          "const": "off"
         },
         {
           "description": "Daily digest.",
           "type": "string",
-          "enum": [
-            "daily"
-          ]
+          "const": "daily"
         },
         {
           "description": "Weekly digest.",
           "type": "string",
-          "enum": [
-            "weekly"
-          ]
+          "const": "weekly"
         }
       ]
     },
@@ -338,7 +320,7 @@
           "description": "Override leaderboard mode.",
           "anyOf": [
             {
-              "$ref": "#/definitions/LeaderboardMode"
+              "$ref": "#/$defs/LeaderboardMode"
             },
             {
               "type": "null"
@@ -349,7 +331,7 @@
           "description": "Override gamification mode.",
           "anyOf": [
             {
-              "$ref": "#/definitions/GameMode"
+              "$ref": "#/$defs/GameMode"
             },
             {
               "type": "null"
@@ -363,13 +345,13 @@
             "null"
           ],
           "format": "uint32",
-          "minimum": 0.0
+          "minimum": 0
         },
         "streaks": {
           "description": "Partial streak overrides.",
           "anyOf": [
             {
-              "$ref": "#/definitions/StreakLayer"
+              "$ref": "#/$defs/StreakLayer"
             },
             {
               "type": "null"
@@ -380,7 +362,7 @@
           "description": "Partial XP overrides.",
           "anyOf": [
             {
-              "$ref": "#/definitions/XpLayer"
+              "$ref": "#/$defs/XpLayer"
             },
             {
               "type": "null"
@@ -395,16 +377,12 @@
         {
           "description": "Emphasize shared coverage and team milestones.",
           "type": "string",
-          "enum": [
-            "cooperative"
-          ]
+          "const": "cooperative"
         },
         {
           "description": "Emphasize competitive quests and bounties.",
           "type": "string",
-          "enum": [
-            "competitive"
-          ]
+          "const": "competitive"
         }
       ]
     },
@@ -427,7 +405,7 @@
             "null"
           ],
           "format": "uint32",
-          "minimum": 0.0
+          "minimum": 0
         }
       }
     },
@@ -437,47 +415,34 @@
         {
           "description": "Gate disabled.",
           "type": "string",
-          "enum": [
-            "off"
-          ]
+          "const": "off"
         },
         {
           "description": "Check passes and posts guidance only.",
           "type": "string",
-          "enum": [
-            "advisory"
-          ]
+          "const": "advisory"
         },
         {
           "description": "Check warns/blocks unless bypassed or self-check completed.",
           "type": "string",
-          "enum": [
-            "soft_block"
-          ]
+          "const": "soft_block"
         },
         {
           "description": "Check blocks merge until comprehension requirements pass.",
           "type": "string",
-          "enum": [
-            "hard_block"
-          ]
+          "const": "hard_block"
         }
       ]
     },
     "GateRule": {
       "description": "A path-scoped merge gate rule.",
       "type": "object",
-      "required": [
-        "mode",
-        "name",
-        "paths"
-      ],
       "properties": {
         "bypass": {
           "description": "Optional bypass configuration.",
           "anyOf": [
             {
-              "$ref": "#/definitions/BypassPolicy"
+              "$ref": "#/$defs/BypassPolicy"
             },
             {
               "type": "null"
@@ -486,11 +451,7 @@
         },
         "mode": {
           "description": "Gate enforcement mode.",
-          "allOf": [
-            {
-              "$ref": "#/definitions/GateMode"
-            }
-          ]
+          "$ref": "#/$defs/GateMode"
         },
         "name": {
           "description": "Human-readable gate rule identifier.",
@@ -507,14 +468,19 @@
           "description": "Optional trigger condition.",
           "anyOf": [
             {
-              "$ref": "#/definitions/GateCondition"
+              "$ref": "#/$defs/GateCondition"
             },
             {
               "type": "null"
             }
           ]
         }
-      }
+      },
+      "required": [
+        "name",
+        "paths",
+        "mode"
+      ]
     },
     "LeaderboardMode": {
       "description": "Leaderboard visibility mode.",
@@ -522,23 +488,17 @@
         {
           "description": "Disable leaderboards.",
           "type": "string",
-          "enum": [
-            "none"
-          ]
+          "const": "none"
         },
         {
           "description": "Show team-level aggregates only.",
           "type": "string",
-          "enum": [
-            "team_only"
-          ]
+          "const": "team_only"
         },
         {
           "description": "Include only members who explicitly opted in.",
           "type": "string",
-          "enum": [
-            "individual_opt_in"
-          ]
+          "const": "individual_opt_in"
         }
       ]
     },
@@ -575,7 +535,7 @@
           "description": "Override the LLM provider.",
           "anyOf": [
             {
-              "$ref": "#/definitions/LlmProvider"
+              "$ref": "#/$defs/LlmProvider"
             },
             {
               "type": "null"
@@ -590,44 +550,32 @@
         {
           "description": "Anthropic Claude API.",
           "type": "string",
-          "enum": [
-            "anthropic"
-          ]
+          "const": "anthropic"
         },
         {
           "description": "`OpenAI` API.",
           "type": "string",
-          "enum": [
-            "openai"
-          ]
+          "const": "openai"
         },
         {
           "description": "Azure `OpenAI` Service.",
           "type": "string",
-          "enum": [
-            "azure_openai"
-          ]
+          "const": "azure_openai"
         },
         {
           "description": "AWS Bedrock.",
           "type": "string",
-          "enum": [
-            "bedrock"
-          ]
+          "const": "bedrock"
         },
         {
           "description": "Google Gemini API.",
           "type": "string",
-          "enum": [
-            "gemini"
-          ]
+          "const": "gemini"
         },
         {
           "description": "Local Ollama server (OpenAI-compatible).",
           "type": "string",
-          "enum": [
-            "ollama"
-          ]
+          "const": "ollama"
         }
       ]
     },
@@ -637,23 +585,17 @@
         {
           "description": "Slack workspace digest.",
           "type": "string",
-          "enum": [
-            "slack"
-          ]
+          "const": "slack"
         },
         {
           "description": "Microsoft Teams channel.",
           "type": "string",
-          "enum": [
-            "teams"
-          ]
+          "const": "teams"
         },
         {
           "description": "Discord channel.",
           "type": "string",
-          "enum": [
-            "discord"
-          ]
+          "const": "discord"
         }
       ]
     },
@@ -665,7 +607,7 @@
           "description": "Override notification channel.",
           "anyOf": [
             {
-              "$ref": "#/definitions/NotifyChannel"
+              "$ref": "#/$defs/NotifyChannel"
             },
             {
               "type": "null"
@@ -676,7 +618,7 @@
           "description": "Override digest cadence.",
           "anyOf": [
             {
-              "$ref": "#/definitions/DigestCadence"
+              "$ref": "#/$defs/DigestCadence"
             },
             {
               "type": "null"
@@ -687,7 +629,7 @@
           "description": "Partial quiet-hours overrides.",
           "anyOf": [
             {
-              "$ref": "#/definitions/QuietHoursLayer"
+              "$ref": "#/$defs/QuietHoursLayer"
             },
             {
               "type": "null"
@@ -701,7 +643,7 @@
             "null"
           ],
           "items": {
-            "$ref": "#/definitions/Weekday"
+            "$ref": "#/$defs/Weekday"
           }
         },
         "working_week_add": {
@@ -711,7 +653,7 @@
             "null"
           ],
           "items": {
-            "$ref": "#/definitions/Weekday"
+            "$ref": "#/$defs/Weekday"
           }
         }
       }
@@ -722,30 +664,22 @@
         {
           "description": "GitHub (App or Action mode).",
           "type": "string",
-          "enum": [
-            "github"
-          ]
+          "const": "github"
         },
         {
           "description": "GitLab (cloud or self-managed).",
           "type": "string",
-          "enum": [
-            "gitlab"
-          ]
+          "const": "gitlab"
         },
         {
           "description": "Bitbucket.",
           "type": "string",
-          "enum": [
-            "bitbucket"
-          ]
+          "const": "bitbucket"
         },
         {
           "description": "Azure DevOps (cloud or server).",
           "type": "string",
-          "enum": [
-            "azure_devops"
-          ]
+          "const": "azure_devops"
         }
       ]
     },
@@ -755,23 +689,17 @@
         {
           "description": "Fast-moving startup defaults (lighter thresholds, still private by default).",
           "type": "string",
-          "enum": [
-            "startup"
-          ]
+          "const": "startup"
         },
         {
           "description": "Recommended defaults for most teams.",
           "type": "string",
-          "enum": [
-            "balanced"
-          ]
+          "const": "balanced"
         },
         {
           "description": "Stricter thresholds and review gates for regulated environments.",
           "type": "string",
-          "enum": [
-            "regulated"
-          ]
+          "const": "regulated"
         }
       ]
     },
@@ -781,23 +709,17 @@
         {
           "description": "Ask the developer to explain intent or behaviour.",
           "type": "string",
-          "enum": [
-            "explain"
-          ]
+          "const": "explain"
         },
         {
           "description": "Ask the developer to predict runtime output or state transitions.",
           "type": "string",
-          "enum": [
-            "predict_output"
-          ]
+          "const": "predict_output"
         },
         {
           "description": "Ask the developer to locate a bug or edge case.",
           "type": "string",
-          "enum": [
-            "spot_the_bug"
-          ]
+          "const": "spot_the_bug"
         }
       ]
     },
@@ -812,8 +734,8 @@
             "null"
           ],
           "format": "uint8",
-          "maximum": 23.0,
-          "minimum": 0.0
+          "maximum": 23,
+          "minimum": 0
         },
         "start_hour": {
           "description": "Override quiet-hours start hour (`0..=23`).",
@@ -822,8 +744,8 @@
             "null"
           ],
           "format": "uint8",
-          "maximum": 23.0,
-          "minimum": 0.0
+          "maximum": 23,
+          "minimum": 0
         },
         "utc_offset_minutes": {
           "description": "Override fixed UTC offset in minutes (`-720..=840`).",
@@ -832,8 +754,8 @@
             "null"
           ],
           "format": "int16",
-          "maximum": 840.0,
-          "minimum": -720.0
+          "maximum": 840,
+          "minimum": -720
         }
       }
     },
@@ -868,14 +790,14 @@
             "null"
           ],
           "format": "double",
-          "maximum": 1.0,
-          "exclusiveMinimum": 0.0
+          "exclusiveMinimum": 0.0,
+          "maximum": 1.0
         },
         "criticality_weights": {
           "description": "Criticality weight overrides to merge key by key.",
           "anyOf": [
             {
-              "$ref": "#/definitions/CriticalityWeightsLayer"
+              "$ref": "#/$defs/CriticalityWeightsLayer"
             },
             {
               "type": "null"
@@ -889,8 +811,8 @@
             "null"
           ],
           "format": "double",
-          "maximum": 1.0,
-          "exclusiveMinimum": 0.0
+          "exclusiveMinimum": 0.0,
+          "maximum": 1.0
         },
         "half_life_days": {
           "description": "Override forgetting half-life in days.",
@@ -908,7 +830,7 @@
             "null"
           ],
           "format": "uint32",
-          "minimum": 1.0
+          "minimum": 1
         },
         "tau": {
           "description": "Override saturation constant `tau`.",
@@ -941,7 +863,7 @@
           "description": "Override who answers the self-check.",
           "anyOf": [
             {
-              "$ref": "#/definitions/Answerer"
+              "$ref": "#/$defs/Answerer"
             },
             {
               "type": "null"
@@ -962,7 +884,7 @@
             "null"
           ],
           "format": "uint32",
-          "minimum": 1.0
+          "minimum": 1
         },
         "time_box_seconds": {
           "description": "Override optional time box in seconds.",
@@ -971,7 +893,7 @@
             "null"
           ],
           "format": "uint32",
-          "minimum": 0.0
+          "minimum": 0
         },
         "types": {
           "description": "Replace question formats.",
@@ -980,7 +902,7 @@
             "null"
           ],
           "items": {
-            "$ref": "#/definitions/QuestionType"
+            "$ref": "#/$defs/QuestionType"
           }
         },
         "types_add": {
@@ -990,7 +912,7 @@
             "null"
           ],
           "items": {
-            "$ref": "#/definitions/QuestionType"
+            "$ref": "#/$defs/QuestionType"
           }
         }
       }
@@ -1006,7 +928,7 @@
             "null"
           ],
           "format": "uint32",
-          "minimum": 0.0
+          "minimum": 0
         },
         "respect_working_week": {
           "description": "Override whether working week days are respected.",
@@ -1025,7 +947,7 @@
           "description": "Override individual visibility level.",
           "anyOf": [
             {
-              "$ref": "#/definitions/VisibilityLevel"
+              "$ref": "#/$defs/VisibilityLevel"
             },
             {
               "type": "null"
@@ -1042,35 +964,27 @@
       }
     },
     "VisibilityLevel": {
-      "description": "Individual score visibility level: a strict ladder where each level includes everyone the one before it does (`private < lead < team < public`).\n\nThe policy level is a cap, never a grant: a member's scores go beyond `private` only when that member has consented to at least the policy's level.",
+      "description": "Individual score visibility level: a strict ladder where each level includes everyone\nthe one before it does (`private < lead < team < public`).\n\nThe policy level is a cap, never a grant: a member's scores go beyond `private` only when\nthat member has consented to at least the policy's level.",
       "oneOf": [
         {
           "description": "Visible only to the individual developer (non-negotiable default).",
           "type": "string",
-          "enum": [
-            "private"
-          ]
+          "const": "private"
         },
         {
           "description": "Also visible to the member's own team lead(s) and org admins (with consent).",
           "type": "string",
-          "enum": [
-            "lead"
-          ]
+          "const": "lead"
         },
         {
-          "description": "Also visible to everyone on the member's team, including its leads and org admins (with consent).",
+          "description": "Also visible to everyone on the member's team, including its leads and org admins\n(with consent).",
           "type": "string",
-          "enum": [
-            "team"
-          ]
+          "const": "team"
         },
         {
           "description": "Visible to everyone in the organization (with consent).",
           "type": "string",
-          "enum": [
-            "public"
-          ]
+          "const": "public"
         }
       ]
     },
@@ -1080,51 +994,37 @@
         {
           "description": "Monday.",
           "type": "string",
-          "enum": [
-            "mon"
-          ]
+          "const": "mon"
         },
         {
           "description": "Tuesday.",
           "type": "string",
-          "enum": [
-            "tue"
-          ]
+          "const": "tue"
         },
         {
           "description": "Wednesday.",
           "type": "string",
-          "enum": [
-            "wed"
-          ]
+          "const": "wed"
         },
         {
           "description": "Thursday.",
           "type": "string",
-          "enum": [
-            "thu"
-          ]
+          "const": "thu"
         },
         {
           "description": "Friday.",
           "type": "string",
-          "enum": [
-            "fri"
-          ]
+          "const": "fri"
         },
         {
           "description": "Saturday.",
           "type": "string",
-          "enum": [
-            "sat"
-          ]
+          "const": "sat"
         },
         {
           "description": "Sunday.",
           "type": "string",
-          "enum": [
-            "sun"
-          ]
+          "const": "sun"
         }
       ]
     },

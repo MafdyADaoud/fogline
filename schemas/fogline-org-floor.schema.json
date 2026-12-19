@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OrgFloor",
+  "description": "Organization-level minimum strictness boundaries that lower layers cannot relax.",
+  "type": "object",
+  "properties": {
+    "forbid_store_snippets": {
+      "description": "When `true`, lower layers cannot set `data.store_snippets = true`.",
+      "type": "boolean",
+      "default": false
+    },
+    "max_critical_threshold": {
+      "description": "Maximum allowed criticality threshold, in `(0, 1]`, so lower layers cannot raise the\ncutoff to make coverage look better.",
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double",
+      "exclusiveMinimum": 0.0,
+      "maximum": 1.0
+    },
+    "max_half_life_days": {
+      "description": "Maximum allowed signal decay half-life in days (`H`). Must be greater than 0.",
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double",
+      "exclusiveMinimum": 0.0
+    },
+    "max_individual_visibility": {
+      "description": "Widest allowed individual visibility on the ladder `private < lead < team < public`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VisibilityLevel"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "max_retention_months": {
+      "description": "Maximum allowed retention window in months.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 0
+    },
+    "max_weights": {
+      "description": "Maximum allowed weight per signal kind, each 0 or more.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "number",
+        "format": "double",
+        "minimum": 0.0
+      }
+    },
+    "min_expert_threshold": {
+      "description": "Minimum required expert score threshold (`theta`), in `(0, 1]`.",
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double",
+      "exclusiveMinimum": 0.0,
+      "maximum": 1.0
+    },
+    "min_experts": {
+      "description": "Minimum required experts per critical module (`E`), at least 1.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 1
+    },
+    "min_gate_mode": {
+      "description": "Minimum required merge gate enforcement mode across all gate rules.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GateMode"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "min_questions": {
+      "description": "Minimum required self-check question count, at least 1.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 1
+    },
+    "min_tau": {
+      "description": "Minimum required saturation constant (`tau`). Must be greater than 0.",
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double",
+      "exclusiveMinimum": 0.0
+    },
+    "require_consent": {
+      "description": "When `Some(true)`, lower layers cannot turn off the onboarding consent prompt.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "required_critical_paths": {
+      "description": "Org-critical path globs that lower layers cannot remove from `scoring.critical_paths`.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "GateMode": {
+      "description": "Merge gate enforcement mode, ordered from most permissive to strictest.",
+      "oneOf": [
+        {
+          "description": "Gate disabled.",
+          "type": "string",
+          "const": "off"
+        },
+        {
+          "description": "Check passes and posts guidance only.",
+          "type": "string",
+          "const": "advisory"
+        },
+        {
+          "description": "Check warns/blocks unless bypassed or self-check completed.",
+          "type": "string",
+          "const": "soft_block"
+        },
+        {
+          "description": "Check blocks merge until comprehension requirements pass.",
+          "type": "string",
+          "const": "hard_block"
+        }
+      ]
+    },
+    "VisibilityLevel": {
+      "description": "Individual score visibility level: a strict ladder where each level includes everyone\nthe one before it does (`private < lead < team < public`).\n\nThe policy level is a cap, never a grant: a member's scores go beyond `private` only when\nthat member has consented to at least the policy's level.",
+      "oneOf": [
+        {
+          "description": "Visible only to the individual developer (non-negotiable default).",
+          "type": "string",
+          "const": "private"
+        },
+        {
+          "description": "Also visible to the member's own team lead(s) and org admins (with consent).",
+          "type": "string",
+          "const": "lead"
+        },
+        {
+          "description": "Also visible to everyone on the member's team, including its leads and org admins\n(with consent).",
+          "type": "string",
+          "const": "team"
+        },
+        {
+          "description": "Visible to everyone in the organization (with consent).",
+          "type": "string",
+          "const": "public"
+        }
+      ]
+    }
+  }
+}

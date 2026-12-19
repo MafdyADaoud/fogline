@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::resolve::PolicySource;
-use super::types::{GateMode, Policy, PolicyLayer, VisibilityLevel};
+use super::types::{GateMode, Policy, PolicyLayer, ScoringLayer, VisibilityLevel};
+use crate::SignalKind;
 
 /// Organization-level minimum strictness boundaries that lower layers cannot relax.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
@@ -25,17 +26,37 @@ pub struct OrgFloor {
     /// Maximum allowed retention window in months.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_retention_months: Option<u32>,
-    /// Minimum required experts per critical module (`E`).
+    /// Minimum required experts per critical module (`E`), at least 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
     pub min_experts: Option<u32>,
-    /// Minimum required expert score threshold (`theta`).
+    /// Minimum required expert score threshold (`theta`), in `(0, 1]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "super::ranges::unit_opt")]
     pub min_expert_threshold: Option<f64>,
-    /// Maximum allowed signal decay half-life in days (`H`).
+    /// Maximum allowed signal decay half-life in days (`H`). Must be greater than 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "super::ranges::positive_opt")]
     pub max_half_life_days: Option<f64>,
-    /// Minimum required self-check question count.
+    /// Minimum required saturation constant (`tau`). Must be greater than 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "super::ranges::positive_opt")]
+    pub min_tau: Option<f64>,
+    /// Maximum allowed criticality threshold, in `(0, 1]`, so lower layers cannot raise the
+    /// cutoff to make coverage look better.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "super::ranges::unit_opt")]
+    pub max_critical_threshold: Option<f64>,
+    /// Maximum allowed weight per signal kind, each 0 or more.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(schema_with = "super::ranges::weights")]
+    pub max_weights: BTreeMap<SignalKind, f64>,
+    /// Org-critical path globs that lower layers cannot remove from `scoring.critical_paths`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_critical_paths: Vec<String>,
+    /// Minimum required self-check question count, at least 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
     pub min_questions: Option<u32>,
     /// Minimum required merge gate enforcement mode across all gate rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -89,6 +110,42 @@ fn violation(floor: &str, layer: &PolicySource, detail: String) -> PolicyError {
 
 fn source_for(provenance: &BTreeMap<String, PolicySource>, key: &str) -> PolicySource {
     provenance.get(key).cloned().unwrap_or(PolicySource::Org)
+}
+
+fn check_min_f64(
+    floor_key: &str,
+    floor_name: &str,
+    value: f64,
+    min: f64,
+    source: &PolicySource,
+) -> Result<(), PolicyError> {
+    if !value.is_finite() || !min.is_finite() || value < min {
+        let detail = if value.is_finite() && min.is_finite() {
+            format!("{value} is below {floor_name} {min}")
+        } else {
+            format!("{value} must be a finite number >= {floor_name} {min}")
+        };
+        return Err(violation(floor_key, source, detail));
+    }
+    Ok(())
+}
+
+fn check_max_f64(
+    floor_key: &str,
+    floor_name: &str,
+    value: f64,
+    max: f64,
+    source: &PolicySource,
+) -> Result<(), PolicyError> {
+    if !value.is_finite() || !max.is_finite() || value > max {
+        let detail = if value.is_finite() && max.is_finite() {
+            format!("{value} exceeds {floor_name} {max}")
+        } else {
+            format!("{value} must be a finite number <= {floor_name} {max}")
+        };
+        return Err(violation(floor_key, source, detail));
+    }
+    Ok(())
 }
 
 impl OrgFloor {
@@ -161,36 +218,7 @@ impl OrgFloor {
         source: &PolicySource,
     ) -> Result<(), PolicyError> {
         if let Some(scoring) = &layer.scoring {
-            if let Some(min_e) = self.min_experts
-                && let Some(e) = scoring.min_experts
-                && e < min_e
-            {
-                return Err(violation(
-                    "scoring.min_experts",
-                    source,
-                    format!("{e} is below min_experts {min_e}"),
-                ));
-            }
-            if let Some(min_theta) = self.min_expert_threshold
-                && let Some(theta) = scoring.expert_threshold
-                && theta < min_theta
-            {
-                return Err(violation(
-                    "scoring.expert_threshold",
-                    source,
-                    format!("{theta} is below min_expert_threshold {min_theta}"),
-                ));
-            }
-            if let Some(max_h) = self.max_half_life_days
-                && let Some(h) = scoring.half_life_days
-                && h > max_h
-            {
-                return Err(violation(
-                    "scoring.half_life_days",
-                    source,
-                    format!("{h} exceeds max_half_life_days {max_h}"),
-                ));
-            }
+            self.check_layer_scoring(scoring, source)?;
         }
 
         if let Some(sc) = &layer.selfcheck
@@ -228,6 +256,78 @@ impl OrgFloor {
         Ok(())
     }
 
+    fn check_layer_scoring(
+        &self,
+        scoring: &ScoringLayer,
+        source: &PolicySource,
+    ) -> Result<(), PolicyError> {
+        if let Some(min_e) = self.min_experts
+            && let Some(e) = scoring.min_experts
+            && e < min_e
+        {
+            return Err(violation(
+                "scoring.min_experts",
+                source,
+                format!("{e} is below min_experts {min_e}"),
+            ));
+        }
+        if let Some(min_theta) = self.min_expert_threshold
+            && let Some(theta) = scoring.expert_threshold
+        {
+            check_min_f64(
+                "scoring.expert_threshold",
+                "min_expert_threshold",
+                theta,
+                min_theta,
+                source,
+            )?;
+        }
+        if let Some(max_h) = self.max_half_life_days
+            && let Some(h) = scoring.half_life_days
+        {
+            check_max_f64("scoring.half_life_days", "max_half_life_days", h, max_h, source)?;
+        }
+        if let Some(min_tau) = self.min_tau
+            && let Some(tau) = scoring.tau
+        {
+            check_min_f64("scoring.tau", "min_tau", tau, min_tau, source)?;
+        }
+        if let Some(max_ct) = self.max_critical_threshold
+            && let Some(ct) = scoring.critical_threshold
+        {
+            check_max_f64(
+                "scoring.critical_threshold",
+                "max_critical_threshold",
+                ct,
+                max_ct,
+                source,
+            )?;
+        }
+        if let Some(weights) = &scoring.weights {
+            for (kind, &max_w) in &self.max_weights {
+                if let Some(&w) = weights.get(kind) {
+                    let key = format!("scoring.weights.{}", kind.as_str());
+                    check_max_f64(&key, "max_weights", w, max_w, source)?;
+                }
+            }
+        }
+        if !self.required_critical_paths.is_empty()
+            && let Some(paths) = &scoring.critical_paths
+        {
+            let added = scoring.critical_paths_add.as_deref().unwrap_or(&[]);
+            for required in &self.required_critical_paths {
+                if !paths.contains(required) && !added.contains(required) {
+                    return Err(violation(
+                        "scoring.critical_paths",
+                        source,
+                        format!("cannot remove required critical path `{required}`"),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Validate a resolved [`Policy`] against this floor using provenance to identify the
     /// offending layer.
     ///
@@ -235,6 +335,31 @@ impl OrgFloor {
     ///
     /// Returns [`PolicyError::FloorViolation`] naming the violated floor and source layer.
     pub fn check_policy(
+        &self,
+        policy: &Policy,
+        provenance: &BTreeMap<String, PolicySource>,
+    ) -> Result<(), PolicyError> {
+        self.check_policy_privacy_and_data(policy, provenance)?;
+        self.check_policy_scoring(policy, provenance)?;
+
+        if let Some(min_q) = self.min_questions
+            && policy.selfcheck.questions < min_q
+        {
+            return Err(violation(
+                "selfcheck.questions",
+                &source_for(provenance, "selfcheck.questions"),
+                format!("{} is below min_questions {min_q}", policy.selfcheck.questions),
+            ));
+        }
+
+        if let Some(min_mode) = self.min_gate_mode {
+            check_gates_floor(&policy.gates, min_mode, &source_for(provenance, "gates"))?;
+        }
+
+        Ok(())
+    }
+
+    fn check_policy_privacy_and_data(
         &self,
         policy: &Policy,
         provenance: &BTreeMap<String, PolicySource>,
@@ -281,6 +406,14 @@ impl OrgFloor {
             ));
         }
 
+        Ok(())
+    }
+
+    fn check_policy_scoring(
+        &self,
+        policy: &Policy,
+        provenance: &BTreeMap<String, PolicySource>,
+    ) -> Result<(), PolicyError> {
         if let Some(min_e) = self.min_experts
             && policy.scoring.min_experts < min_e
         {
@@ -291,41 +424,66 @@ impl OrgFloor {
             ));
         }
 
-        if let Some(min_theta) = self.min_expert_threshold
-            && policy.scoring.expert_threshold < min_theta
-        {
-            return Err(violation(
+        if let Some(min_theta) = self.min_expert_threshold {
+            check_min_f64(
                 "scoring.expert_threshold",
+                "min_expert_threshold",
+                policy.scoring.expert_threshold,
+                min_theta,
                 &source_for(provenance, "scoring.expert_threshold"),
-                format!(
-                    "{} is below min_expert_threshold {min_theta}",
-                    policy.scoring.expert_threshold
-                ),
-            ));
+            )?;
         }
 
-        if let Some(max_h) = self.max_half_life_days
-            && policy.scoring.half_life_days > max_h
-        {
-            return Err(violation(
+        if let Some(max_h) = self.max_half_life_days {
+            check_max_f64(
                 "scoring.half_life_days",
+                "max_half_life_days",
+                policy.scoring.half_life_days,
+                max_h,
                 &source_for(provenance, "scoring.half_life_days"),
-                format!("{} exceeds max_half_life_days {max_h}", policy.scoring.half_life_days),
-            ));
+            )?;
         }
 
-        if let Some(min_q) = self.min_questions
-            && policy.selfcheck.questions < min_q
-        {
-            return Err(violation(
-                "selfcheck.questions",
-                &source_for(provenance, "selfcheck.questions"),
-                format!("{} is below min_questions {min_q}", policy.selfcheck.questions),
-            ));
+        if let Some(min_tau) = self.min_tau {
+            check_min_f64(
+                "scoring.tau",
+                "min_tau",
+                policy.scoring.tau,
+                min_tau,
+                &source_for(provenance, "scoring.tau"),
+            )?;
         }
 
-        if let Some(min_mode) = self.min_gate_mode {
-            check_gates_floor(&policy.gates, min_mode, &source_for(provenance, "gates"))?;
+        if let Some(max_ct) = self.max_critical_threshold {
+            check_max_f64(
+                "scoring.critical_threshold",
+                "max_critical_threshold",
+                policy.scoring.critical_threshold,
+                max_ct,
+                &source_for(provenance, "scoring.critical_threshold"),
+            )?;
+        }
+
+        for (kind, &max_w) in &self.max_weights {
+            let key = format!("scoring.weights.{}", kind.as_str());
+            check_max_f64(
+                &key,
+                "max_weights",
+                policy.scoring.weight_for(*kind),
+                max_w,
+                &source_for(provenance, &key),
+            )?;
+        }
+
+        let paths_source = source_for(provenance, "scoring.critical_paths");
+        for required in &self.required_critical_paths {
+            if !policy.scoring.critical_paths.contains(required) {
+                return Err(violation(
+                    "scoring.critical_paths",
+                    &paths_source,
+                    format!("missing required critical path `{required}`"),
+                ));
+            }
         }
 
         Ok(())

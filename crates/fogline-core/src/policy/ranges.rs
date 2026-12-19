@@ -7,8 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use schemars::SchemaGenerator;
-use schemars::schema::{InstanceType, NumberValidation, Schema, SchemaObject, SingleOrVec};
+use schemars::{Schema, SchemaGenerator, json_schema};
 
 use super::floor::PolicyError;
 use super::resolve::PolicySource;
@@ -168,98 +167,100 @@ pub(super) fn check_ranges(
 
 // --- JSON Schema fragments (used with `#[schemars(schema_with = "...")]`) ---
 
-fn number_schema(nullable: bool, validation: NumberValidation) -> Schema {
-    let instance_type = if nullable {
-        SingleOrVec::Vec(vec![InstanceType::Number, InstanceType::Null])
-    } else {
-        SingleOrVec::Single(Box::new(InstanceType::Number))
-    };
-    Schema::Object(SchemaObject {
-        instance_type: Some(instance_type),
-        format: Some("double".to_string()),
-        number: Some(Box::new(validation)),
-        ..SchemaObject::default()
-    })
-}
-
-fn positive_validation() -> NumberValidation {
-    NumberValidation { exclusive_minimum: Some(0.0), ..NumberValidation::default() }
-}
-
-fn unit_validation() -> NumberValidation {
-    NumberValidation {
-        exclusive_minimum: Some(0.0),
-        maximum: Some(1.0),
-        ..NumberValidation::default()
-    }
-}
-
-fn at_least_one_validation() -> NumberValidation {
-    NumberValidation { minimum: Some(1.0), ..NumberValidation::default() }
-}
-
 /// Schema for a number of 1 or more.
 pub(super) fn at_least_one_f64(_: &mut SchemaGenerator) -> Schema {
-    number_schema(false, at_least_one_validation())
+    json_schema!({
+        "type": "number",
+        "format": "double",
+        "minimum": 1.0
+    })
 }
 
 /// Schema for an optional number of 1 or more.
 pub(super) fn at_least_one_f64_opt(_: &mut SchemaGenerator) -> Schema {
-    number_schema(true, at_least_one_validation())
-}
-
-fn non_negative_validation() -> NumberValidation {
-    NumberValidation { minimum: Some(0.0), ..NumberValidation::default() }
+    json_schema!({
+        "type": ["number", "null"],
+        "format": "double",
+        "minimum": 1.0
+    })
 }
 
 /// Schema for a number greater than 0.
 pub(super) fn positive(_: &mut SchemaGenerator) -> Schema {
-    number_schema(false, positive_validation())
+    json_schema!({
+        "type": "number",
+        "format": "double",
+        "exclusiveMinimum": 0.0
+    })
 }
 
 /// Schema for an optional number greater than 0.
 pub(super) fn positive_opt(_: &mut SchemaGenerator) -> Schema {
-    number_schema(true, positive_validation())
+    json_schema!({
+        "type": ["number", "null"],
+        "format": "double",
+        "exclusiveMinimum": 0.0
+    })
 }
 
 /// Schema for a number in `(0, 1]`.
 pub(super) fn unit(_: &mut SchemaGenerator) -> Schema {
-    number_schema(false, unit_validation())
+    json_schema!({
+        "type": "number",
+        "format": "double",
+        "exclusiveMinimum": 0.0,
+        "maximum": 1.0
+    })
 }
 
 /// Schema for an optional number in `(0, 1]`.
 pub(super) fn unit_opt(_: &mut SchemaGenerator) -> Schema {
-    number_schema(true, unit_validation())
+    json_schema!({
+        "type": ["number", "null"],
+        "format": "double",
+        "exclusiveMinimum": 0.0,
+        "maximum": 1.0
+    })
 }
 
 /// Schema for a number of 0 or more.
 pub(super) fn non_negative(_: &mut SchemaGenerator) -> Schema {
-    number_schema(false, non_negative_validation())
+    json_schema!({
+        "type": "number",
+        "format": "double",
+        "minimum": 0.0
+    })
 }
 
 /// Schema for an optional number of 0 or more.
 pub(super) fn non_negative_opt(_: &mut SchemaGenerator) -> Schema {
-    number_schema(true, non_negative_validation())
-}
-
-fn weights_schema(nullable: bool) -> Schema {
-    let instance_type = if nullable {
-        SingleOrVec::Vec(vec![InstanceType::Object, InstanceType::Null])
-    } else {
-        SingleOrVec::Single(Box::new(InstanceType::Object))
-    };
-    let mut schema = SchemaObject { instance_type: Some(instance_type), ..SchemaObject::default() };
-    schema.object().additional_properties =
-        Some(Box::new(number_schema(false, non_negative_validation())));
-    Schema::Object(schema)
+    json_schema!({
+        "type": ["number", "null"],
+        "format": "double",
+        "minimum": 0.0
+    })
 }
 
 /// Schema for a map of signal kind to a weight of 0 or more.
 pub(super) fn weights(_: &mut SchemaGenerator) -> Schema {
-    weights_schema(false)
+    json_schema!({
+        "type": "object",
+        "additionalProperties": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0.0
+        }
+    })
 }
 
 /// Schema for an optional map of signal kind to a weight of 0 or more.
 pub(super) fn weights_opt(_: &mut SchemaGenerator) -> Schema {
-    weights_schema(true)
+    json_schema!({
+        "type": ["object", "null"],
+        "additionalProperties": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0.0
+        }
+    })
 }

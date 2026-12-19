@@ -315,6 +315,40 @@ fn floor_violation_cases() -> Vec<(&'static str, PolicyLayer)> {
             },
         ),
         (
+            "scoring.tau",
+            PolicyLayer {
+                scoring: Some(ScoringLayer { tau: Some(1.0), ..Default::default() }),
+                ..Default::default()
+            },
+        ),
+        (
+            "scoring.critical_threshold",
+            PolicyLayer {
+                scoring: Some(ScoringLayer { critical_threshold: Some(0.8), ..Default::default() }),
+                ..Default::default()
+            },
+        ),
+        (
+            "scoring.weights.authored_ai_accepted",
+            PolicyLayer {
+                scoring: Some(ScoringLayer {
+                    weights: Some(BTreeMap::from([(SignalKind::AuthoredAiAccepted, 0.5)])),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ),
+        (
+            "scoring.critical_paths",
+            PolicyLayer {
+                scoring: Some(ScoringLayer {
+                    critical_paths: Some(vec!["src/other/**".to_string()]),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ),
+        (
             "selfcheck.questions",
             PolicyLayer {
                 selfcheck: Some(SelfCheckLayer { questions: Some(1), ..Default::default() }),
@@ -347,19 +381,34 @@ fn org_floors_reject_relaxing_layers_and_name_the_floor() {
         min_experts: Some(2),
         min_expert_threshold: Some(0.6),
         max_half_life_days: Some(90.0),
+        min_tau: Some(1.5),
+        max_critical_threshold: Some(0.6),
+        max_weights: BTreeMap::from([(SignalKind::AuthoredAiAccepted, 0.2)]),
+        required_critical_paths: vec!["src/payments/**".to_string()],
         min_questions: Some(3),
         min_gate_mode: Some(GateMode::Advisory),
     };
 
-    resolve_policy(Preset::Balanced, &[], Some(&floor)).expect("balanced passes floor");
+    let base_layer = vec![(
+        PolicySource::Org,
+        PolicyLayer {
+            scoring: Some(ScoringLayer {
+                critical_paths_add: Some(vec!["src/payments/**".to_string()]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    )];
+    resolve_policy(Preset::Balanced, &base_layer, Some(&floor)).expect("balanced passes floor");
 
     for (expected_floor, layer) in floor_violation_cases() {
         let save_err = floor
             .check_layer(&layer, &PolicySource::Repo)
             .expect_err("check_layer should reject violation");
-        let resolve_err =
-            resolve_policy(Preset::Balanced, &[(PolicySource::Repo, layer)], Some(&floor))
-                .expect_err("resolve_policy should reject violation");
+        let mut layers = base_layer.clone();
+        layers.push((PolicySource::Repo, layer));
+        let resolve_err = resolve_policy(Preset::Balanced, &layers, Some(&floor))
+            .expect_err("resolve_policy should reject violation");
 
         for err in [save_err, resolve_err] {
             match &err {
@@ -641,7 +690,7 @@ fn every_preset_is_in_range() {
 #[test]
 fn json_schema_publishes_the_ranges() {
     let schema = serde_json::to_value(super::policy_layer_json_schema()).expect("schema json");
-    let scoring = &schema["definitions"]["ScoringLayer"]["properties"];
+    let scoring = &schema["$defs"]["ScoringLayer"]["properties"];
     assert_eq!(scoring["expert_threshold"]["exclusiveMinimum"], 0.0);
     assert_eq!(scoring["expert_threshold"]["maximum"], 1.0);
     assert_eq!(scoring["tau"]["exclusiveMinimum"], 0.0);
@@ -650,15 +699,33 @@ fn json_schema_publishes_the_ranges() {
     assert_eq!(scoring["critical_threshold"]["exclusiveMinimum"], 0.0);
     assert_eq!(scoring["critical_threshold"]["maximum"], 1.0);
     assert_eq!(scoring["weights"]["additionalProperties"]["minimum"], 0.0);
-    let cw = &schema["definitions"]["CriticalityWeightsLayer"]["properties"];
+    let cw = &schema["$defs"]["CriticalityWeightsLayer"]["properties"];
     assert_eq!(cw["churn"]["minimum"], 0.0);
-    let selfcheck = &schema["definitions"]["SelfCheckLayer"]["properties"];
+    let selfcheck = &schema["$defs"]["SelfCheckLayer"]["properties"];
     assert_eq!(selfcheck["questions"]["minimum"], 1.0);
 
     let resolved = serde_json::to_value(super::policy_json_schema()).expect("schema json");
-    let scoring = &resolved["definitions"]["ScoringConfig"]["properties"];
+    let scoring = &resolved["$defs"]["ScoringConfig"]["properties"];
     assert_eq!(scoring["expert_threshold"]["maximum"], 1.0);
     assert_eq!(scoring["tau"]["exclusiveMinimum"], 0.0);
+
+    let floor_schema = serde_json::to_value(super::org_floor_json_schema()).expect("floor schema");
+    let floor_props = &floor_schema["properties"];
+    assert_eq!(floor_props["min_experts"]["minimum"], 1);
+    assert_eq!(floor_props["min_expert_threshold"]["exclusiveMinimum"], 0.0);
+    assert_eq!(floor_props["min_expert_threshold"]["maximum"], 1.0);
+    assert_eq!(floor_props["max_half_life_days"]["exclusiveMinimum"], 0.0);
+    assert_eq!(floor_props["min_tau"]["exclusiveMinimum"], 0.0);
+    assert_eq!(floor_props["max_critical_threshold"]["exclusiveMinimum"], 0.0);
+    assert_eq!(floor_props["max_critical_threshold"]["maximum"], 1.0);
+    assert_eq!(floor_props["max_weights"]["additionalProperties"]["minimum"], 0.0);
+    assert_eq!(floor_props["required_critical_paths"]["type"], "array");
+    assert_eq!(floor_props["min_questions"]["minimum"], 1);
+    assert!(floor_props.get("max_individual_visibility").is_some());
+    assert!(floor_props.get("require_consent").is_some());
+    assert!(floor_props.get("forbid_store_snippets").is_some());
+    assert!(floor_props.get("max_retention_months").is_some());
+    assert!(floor_props.get("min_gate_mode").is_some());
 }
 
 #[test]
@@ -846,4 +913,306 @@ fn quiet_hours_range_validation() {
         .expect_err("out-of-range quiet hours must be rejected");
         assert!(matches!(err, PolicyError::OutOfRange { key: ref k, .. } if k == key), "{err:?}");
     }
+}
+
+#[test]
+fn floor_min_tau_enforces_bound_and_rejects_non_finite() {
+    let floor = OrgFloor { min_tau: Some(2.0), ..Default::default() };
+
+    for valid in [2.0, 3.5] {
+        let layer = scoring_layer(ScoringLayer { tau: Some(valid), ..Default::default() });
+        floor.check_layer(&layer, &PolicySource::Team).expect("tau >= min_tau passes save check");
+        resolve_policy(Preset::Balanced, &[(PolicySource::Team, layer)], Some(&floor))
+            .expect("tau >= min_tau passes resolve check");
+    }
+
+    let below = scoring_layer(ScoringLayer { tau: Some(1.5), ..Default::default() });
+    let err = floor.check_layer(&below, &PolicySource::Team).expect_err("below min_tau rejected");
+    assert!(matches!(err, PolicyError::FloorViolation { ref floor, .. } if floor == "scoring.tau"));
+
+    // Preset Startup has tau = 1.5, so resolving with no override must fail and blame the preset.
+    let err = resolve_policy(Preset::Startup, &[], Some(&floor))
+        .expect_err("preset tau below min_tau rejected");
+    assert!(matches!(
+        err,
+        PolicyError::FloorViolation { ref floor, layer: PolicySource::Preset(Preset::Startup), .. }
+            if floor == "scoring.tau"
+    ));
+
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let layer = scoring_layer(ScoringLayer { tau: Some(bad), ..Default::default() });
+        assert!(matches!(
+            floor.check_layer(&layer, &PolicySource::Repo),
+            Err(PolicyError::FloorViolation { ref floor, .. }) if floor == "scoring.tau"
+        ));
+        let mut policy = Policy::from_preset(Preset::Balanced);
+        policy.scoring.tau = bad;
+        assert!(matches!(
+            floor.check_policy(&policy, &BTreeMap::new()),
+            Err(PolicyError::FloorViolation { ref floor, .. }) if floor == "scoring.tau"
+        ));
+    }
+
+    let nan_floor = OrgFloor { min_tau: Some(f64::NAN), ..Default::default() };
+    let layer = scoring_layer(ScoringLayer { tau: Some(2.0), ..Default::default() });
+    assert!(matches!(
+        nan_floor.check_layer(&layer, &PolicySource::Repo),
+        Err(PolicyError::FloorViolation { ref floor, .. }) if floor == "scoring.tau"
+    ));
+}
+
+#[test]
+fn floor_max_weights_enforces_per_signal_kind_caps() {
+    let floor = OrgFloor {
+        max_weights: BTreeMap::from([
+            (SignalKind::AuthoredAiAccepted, 0.2),
+            (SignalKind::ApproveOnly, 0.1),
+        ]),
+        ..Default::default()
+    };
+
+    // Values at/below caps and uncapped signal kinds are allowed.
+    let ok = scoring_layer(ScoringLayer {
+        weights: Some(BTreeMap::from([
+            (SignalKind::AuthoredAiAccepted, 0.2),
+            (SignalKind::ApproveOnly, 0.05),
+            (SignalKind::AuthoredHuman, 2.0),
+        ])),
+        ..Default::default()
+    });
+    floor.check_layer(&ok, &PolicySource::Team).expect("weights within cap pass check_layer");
+    resolve_policy(Preset::Balanced, &[(PolicySource::Team, ok)], Some(&floor))
+        .expect("weights within cap pass resolve_policy");
+
+    let over = scoring_layer(ScoringLayer {
+        weights: Some(BTreeMap::from([(SignalKind::AuthoredAiAccepted, 0.25)])),
+        ..Default::default()
+    });
+    assert!(matches!(
+        floor.check_layer(&over, &PolicySource::Repo),
+        Err(PolicyError::FloorViolation { ref floor, .. })
+            if floor == "scoring.weights.authored_ai_accepted"
+    ));
+    assert!(matches!(
+        resolve_policy(Preset::Balanced, &[(PolicySource::Repo, over)], Some(&floor)),
+        Err(PolicyError::FloorViolation { ref floor, layer: PolicySource::Repo, .. })
+            if floor == "scoring.weights.authored_ai_accepted"
+    ));
+
+    // When a preset weight itself exceeds the cap and no layer lowers it, check_policy rejects it.
+    let strict = OrgFloor {
+        max_weights: BTreeMap::from([(SignalKind::AuthoredHuman, 0.8)]),
+        ..Default::default()
+    };
+    assert!(matches!(
+        resolve_policy(Preset::Balanced, &[], Some(&strict)),
+        Err(PolicyError::FloorViolation { ref floor, layer: PolicySource::Preset(Preset::Balanced), .. })
+            if floor == "scoring.weights.authored_human"
+    ));
+
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let layer = scoring_layer(ScoringLayer {
+            weights: Some(BTreeMap::from([(SignalKind::ApproveOnly, bad)])),
+            ..Default::default()
+        });
+        assert!(matches!(
+            floor.check_layer(&layer, &PolicySource::Repo),
+            Err(PolicyError::FloorViolation { ref floor, .. })
+                if floor == "scoring.weights.approve_only"
+        ));
+        let mut policy = Policy::from_preset(Preset::Balanced);
+        policy.scoring.weights.insert(SignalKind::ApproveOnly, bad);
+        assert!(matches!(
+            floor.check_policy(&policy, &BTreeMap::new()),
+            Err(PolicyError::FloorViolation { ref floor, .. })
+                if floor == "scoring.weights.approve_only"
+        ));
+    }
+}
+
+#[test]
+fn floor_max_critical_threshold_prevents_raising_cutoff() {
+    let floor = OrgFloor { max_critical_threshold: Some(0.5), ..Default::default() };
+
+    for valid in [0.5, 0.3] {
+        let layer =
+            scoring_layer(ScoringLayer { critical_threshold: Some(valid), ..Default::default() });
+        floor.check_layer(&layer, &PolicySource::Team).expect("threshold <= max passes save check");
+        resolve_policy(Preset::Balanced, &[(PolicySource::Team, layer)], Some(&floor))
+            .expect("threshold <= max passes resolve check");
+    }
+
+    let raised =
+        scoring_layer(ScoringLayer { critical_threshold: Some(0.75), ..Default::default() });
+    assert!(matches!(
+        floor.check_layer(&raised, &PolicySource::Team),
+        Err(PolicyError::FloorViolation { ref floor, .. }) if floor == "scoring.critical_threshold"
+    ));
+    assert!(matches!(
+        resolve_policy(Preset::Balanced, &[(PolicySource::Team, raised)], Some(&floor)),
+        Err(PolicyError::FloorViolation { ref floor, layer: PolicySource::Team, .. })
+            if floor == "scoring.critical_threshold"
+    ));
+
+    // Preset default is 0.5, so a tighter floor rejects it at resolve time.
+    let tighter = OrgFloor { max_critical_threshold: Some(0.4), ..Default::default() };
+    assert!(matches!(
+        resolve_policy(Preset::Balanced, &[], Some(&tighter)),
+        Err(PolicyError::FloorViolation { ref floor, layer: PolicySource::Preset(Preset::Balanced), .. })
+            if floor == "scoring.critical_threshold"
+    ));
+
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let layer =
+            scoring_layer(ScoringLayer { critical_threshold: Some(bad), ..Default::default() });
+        assert!(matches!(
+            floor.check_layer(&layer, &PolicySource::Repo),
+            Err(PolicyError::FloorViolation { ref floor, .. })
+                if floor == "scoring.critical_threshold"
+        ));
+        let mut policy = Policy::from_preset(Preset::Balanced);
+        policy.scoring.critical_threshold = bad;
+        assert!(matches!(
+            floor.check_policy(&policy, &BTreeMap::new()),
+            Err(PolicyError::FloorViolation { ref floor, .. })
+                if floor == "scoring.critical_threshold"
+        ));
+    }
+}
+
+#[test]
+fn floor_required_critical_paths_blocks_removal_and_allows_add() {
+    let floor = OrgFloor {
+        required_critical_paths: vec!["src/payments/**".to_string(), "src/auth/**".to_string()],
+        ..Default::default()
+    };
+
+    // Appending without repeating required paths is allowed at save time.
+    let add_only = scoring_layer(ScoringLayer {
+        critical_paths_add: Some(vec!["src/crypto/**".to_string()]),
+        ..Default::default()
+    });
+    floor.check_layer(&add_only, &PolicySource::Repo).expect("critical_paths_add allowed");
+
+    // Replacing while dropping a required path is rejected at save time.
+    let drops_one = scoring_layer(ScoringLayer {
+        critical_paths: Some(vec!["src/payments/**".to_string(), "src/crypto/**".to_string()]),
+        ..Default::default()
+    });
+    let err = floor
+        .check_layer(&drops_one, &PolicySource::Repo)
+        .expect_err("dropping required path rejected");
+    assert!(matches!(
+        err,
+        PolicyError::FloorViolation { ref floor, layer: PolicySource::Repo, ref detail }
+            if floor == "scoring.critical_paths" && detail.contains("src/auth/**")
+    ));
+
+    // Replacing while keeping every required path is allowed.
+    let keeps_all = scoring_layer(ScoringLayer {
+        critical_paths: Some(vec![
+            "src/payments/**".to_string(),
+            "src/auth/**".to_string(),
+            "src/billing/**".to_string(),
+        ]),
+        ..Default::default()
+    });
+    floor.check_layer(&keeps_all, &PolicySource::Repo).expect("keeping all required paths allowed");
+
+    // Replacing without one required path but re-adding it in the same layer is allowed.
+    let replace_and_readd = scoring_layer(ScoringLayer {
+        critical_paths: Some(vec!["src/payments/**".to_string()]),
+        critical_paths_add: Some(vec!["src/auth/**".to_string()]),
+        ..Default::default()
+    });
+    floor
+        .check_layer(&replace_and_readd, &PolicySource::Repo)
+        .expect("replace plus re-add preserves required paths");
+
+    // Resolved policy must include every required path.
+    let missing_err = resolve_policy(Preset::Balanced, &[], Some(&floor))
+        .expect_err("missing required paths fail resolve_policy");
+    assert!(matches!(
+        missing_err,
+        PolicyError::FloorViolation { ref floor, layer: PolicySource::Preset(Preset::Balanced), ref detail }
+            if floor == "scoring.critical_paths" && detail.contains("src/payments/**")
+    ));
+
+    let org = (
+        PolicySource::Org,
+        scoring_layer(ScoringLayer {
+            critical_paths_add: Some(vec![
+                "src/payments/**".to_string(),
+                "src/auth/**".to_string(),
+            ]),
+            ..Default::default()
+        }),
+    );
+    let team_add = (PolicySource::Team, add_only);
+    let resolved = resolve_policy(Preset::Balanced, &[org.clone(), team_add], Some(&floor))
+        .expect("org required paths + team add passes");
+    assert_eq!(
+        resolved.policy.scoring.critical_paths,
+        vec!["src/payments/**", "src/auth/**", "src/crypto/**"]
+    );
+
+    let team_drop = (PolicySource::Team, drops_one);
+    let err = resolve_policy(Preset::Balanced, &[org, team_drop], Some(&floor))
+        .expect_err("team replacing critical_paths without required path fails");
+    assert!(matches!(
+        err,
+        PolicyError::FloorViolation { ref floor, layer: PolicySource::Team, ref detail }
+            if floor == "scoring.critical_paths" && detail.contains("src/auth/**")
+    ));
+}
+
+#[test]
+fn existing_float_floors_reject_non_finite_values() {
+    let floor = OrgFloor {
+        min_expert_threshold: Some(0.6),
+        max_half_life_days: Some(90.0),
+        ..Default::default()
+    };
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let theta_layer =
+            scoring_layer(ScoringLayer { expert_threshold: Some(bad), ..Default::default() });
+        assert!(matches!(
+            floor.check_layer(&theta_layer, &PolicySource::Repo),
+            Err(PolicyError::FloorViolation { ref floor, .. }) if floor == "scoring.expert_threshold"
+        ));
+        let half_life_layer =
+            scoring_layer(ScoringLayer { half_life_days: Some(bad), ..Default::default() });
+        assert!(matches!(
+            floor.check_layer(&half_life_layer, &PolicySource::Repo),
+            Err(PolicyError::FloorViolation { ref floor, .. }) if floor == "scoring.half_life_days"
+        ));
+    }
+}
+
+#[test]
+fn org_floor_serde_omits_empty_and_stays_backwards_compatible() {
+    let empty_json = serde_json::to_value(OrgFloor::default()).expect("serialize default floor");
+    assert!(empty_json.get("min_tau").is_none());
+    assert!(empty_json.get("max_critical_threshold").is_none());
+    assert!(empty_json.get("max_weights").is_none());
+    assert!(empty_json.get("required_critical_paths").is_none());
+
+    let legacy: OrgFloor =
+        serde_json::from_str(r#"{"min_experts":2}"#).expect("deserialize legacy floor");
+    assert_eq!(legacy.min_experts, Some(2));
+    assert_eq!(legacy.min_tau, None);
+    assert_eq!(legacy.max_critical_threshold, None);
+    assert!(legacy.max_weights.is_empty());
+    assert_eq!(legacy.required_critical_paths, Vec::<String>::new());
+
+    let full = OrgFloor {
+        min_tau: Some(2.0),
+        max_critical_threshold: Some(0.5),
+        max_weights: BTreeMap::from([(SignalKind::ApproveOnly, 0.05)]),
+        required_critical_paths: vec!["src/payments/**".to_string()],
+        ..Default::default()
+    };
+    let encoded = serde_json::to_string(&full).expect("encode full floor");
+    let decoded: OrgFloor = serde_json::from_str(&encoded).expect("decode full floor");
+    assert_eq!(decoded, full);
 }
