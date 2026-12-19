@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use super::types::{
     Answerer, BriefingPolicy, BypassPolicy, CriticalityWeights, DataPolicy, DeploymentMode,
-    DigestCadence, GameMode, GamePolicy, GateCondition, GateMode, GateRule, LeaderboardMode,
-    LlmPolicy, LlmProvider, NotifyChannel, NotifyPolicy, Platform, Policy, Preset, QuestionType,
-    QuietHoursPolicy, ScoringConfig, SelfCheckPolicy, StreakPolicy, VisibilityLevel,
+    DigestCadence, GameMode, GamePolicy, GateCondition, GateMode, GateRule, HookPolicy,
+    LeaderboardMode, LlmPolicy, LlmProvider, NotifyChannel, NotifyPolicy, Platform, Policy, Preset,
+    QuestionType, QuietHoursPolicy, ScoringConfig, SelfCheckPolicy, StreakPolicy, VisibilityLevel,
     VisibilityPolicy, Weekday, XpPolicy,
 };
 use crate::SignalKind;
@@ -62,6 +62,7 @@ impl Policy {
                 time_box_seconds: None,
                 language: "en".to_string(),
             },
+            hooks: HookPolicy::default(),
             gates: vec![GateRule {
                 name: "default".to_string(),
                 paths: vec!["**".to_string()],
