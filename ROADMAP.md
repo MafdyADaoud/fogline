@@ -89,7 +89,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
 
 ## Phase 4 · Agents and IDE (months 6–8)
 
-- [ ] **P4-01** Agent hooks: Claude Code first, then Cursor, Copilot, Codex
+- [x] **P4-01** Agent hooks: Claude Code first, then Cursor, Copilot, Codex
   - Hooks never block or slow the agent; teach-back offered only above the threshold
 - [x] **P4-02** MCP v2: `teach_back`, `record_decision`, `team_health`, resources and prompts
   - `team_health` refused for non-leads

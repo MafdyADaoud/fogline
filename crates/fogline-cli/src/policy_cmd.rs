@@ -241,6 +241,7 @@ pub fn run_explain(file: &Path, target_path: &str) -> Result<()> {
         ("selfcheck.questions", p.selfcheck.questions.to_string()),
         ("selfcheck.answerer", format!("{:?}", p.selfcheck.answerer)),
         ("selfcheck.language", p.selfcheck.language.clone()),
+        ("hooks.teach_back_min_lines", p.hooks.teach_back_min_lines.to_string()),
         ("game.mode", format!("{:?}", p.game.mode)),
         ("game.leaderboards", format!("{:?}", p.game.leaderboards)),
         ("notify.digest", format!("{:?}", p.notify.digest)),

@@ -709,6 +709,31 @@ pub struct BriefingLayer {
     pub min_changed_lines: Option<u32>,
 }
 
+/// Resolved agent-hook configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HookPolicy {
+    /// Minimum changed lines in an agent session before `fogline hook <agent> --event stop`
+    /// offers a non-blocking teach-back (critical modules always trigger regardless of line count).
+    /// Must be at least 1.
+    #[schemars(range(min = 1))]
+    pub teach_back_min_lines: u32,
+}
+
+impl Default for HookPolicy {
+    fn default() -> Self {
+        Self { teach_back_min_lines: 150 }
+    }
+}
+
+/// Partial agent-hook configuration layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct HookLayer {
+    /// Override minimum changed lines before offering a teach-back at session stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
+    pub teach_back_min_lines: Option<u32>,
+}
+
 /// Complete resolved policy produced by cascading preset and layers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Policy {
@@ -729,6 +754,9 @@ pub struct Policy {
     pub briefing: BriefingPolicy,
     /// Self-check configuration.
     pub selfcheck: SelfCheckPolicy,
+    /// Agent-hook settings.
+    #[serde(default)]
+    pub hooks: HookPolicy,
     /// Path-scoped merge gates.
     pub gates: Vec<GateRule>,
     /// Scoring parameters, signal weights and critical path globs.
@@ -768,6 +796,9 @@ pub struct PolicyLayer {
     /// Partial self-check overrides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selfcheck: Option<SelfCheckLayer>,
+    /// Partial agent-hook overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hooks: Option<HookLayer>,
     /// Replace merge gate rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gates: Option<Vec<GateRule>>,

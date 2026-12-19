@@ -20,11 +20,11 @@ pub use resolve::{PolicySource, ResolvedPolicy, resolve_policy};
 pub use types::{
     Answerer, BriefingLayer, BriefingPolicy, BypassPolicy, CriticalityWeights,
     CriticalityWeightsLayer, DataLayer, DataPolicy, DeploymentMode, DigestCadence, GameLayer,
-    GameMode, GamePolicy, GateCondition, GateMode, GateRule, LeaderboardMode, LlmLayer, LlmPolicy,
-    LlmProvider, NotifyChannel, NotifyLayer, NotifyPolicy, Platform, Policy, PolicyLayer, Preset,
-    QuestionType, QuietHoursLayer, QuietHoursPolicy, ScoringConfig, ScoringLayer, SelfCheckLayer,
-    SelfCheckPolicy, StreakLayer, StreakPolicy, VisibilityLayer, VisibilityLevel, VisibilityPolicy,
-    Weekday, XpLayer, XpPolicy,
+    GameMode, GamePolicy, GateCondition, GateMode, GateRule, HookLayer, HookPolicy,
+    LeaderboardMode, LlmLayer, LlmPolicy, LlmProvider, NotifyChannel, NotifyLayer, NotifyPolicy,
+    Platform, Policy, PolicyLayer, Preset, QuestionType, QuietHoursLayer, QuietHoursPolicy,
+    ScoringConfig, ScoringLayer, SelfCheckLayer, SelfCheckPolicy, StreakLayer, StreakPolicy,
+    VisibilityLayer, VisibilityLevel, VisibilityPolicy, Weekday, XpLayer, XpPolicy,
 };
 
 /// The core scoring constants a team can tune (see `.fogline.yml`).

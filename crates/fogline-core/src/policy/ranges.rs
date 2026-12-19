@@ -137,6 +137,14 @@ pub(super) fn check_ranges(
             provenance,
         ));
     }
+    if policy.hooks.teach_back_min_lines < 1 {
+        return Err(out_of_range(
+            "hooks.teach_back_min_lines",
+            policy.hooks.teach_back_min_lines.to_string(),
+            AT_LEAST_ONE,
+            provenance,
+        ));
+    }
     let qh = policy.notify.quiet_hours;
     if qh.start_hour > 23 {
         return Err(out_of_range(

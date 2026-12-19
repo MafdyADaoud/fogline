@@ -57,6 +57,17 @@
         "$ref": "#/$defs/GateRule"
       }
     },
+    "hooks": {
+      "description": "Partial agent-hook overrides.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HookLayer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "llm": {
       "description": "Partial LLM overrides.",
       "anyOf": [
@@ -481,6 +492,21 @@
         "paths",
         "mode"
       ]
+    },
+    "HookLayer": {
+      "description": "Partial agent-hook configuration layer.",
+      "type": "object",
+      "properties": {
+        "teach_back_min_lines": {
+          "description": "Override minimum changed lines before offering a teach-back at session stop.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
+        }
+      }
     },
     "LeaderboardMode": {
       "description": "Leaderboard visibility mode.",

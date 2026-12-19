@@ -129,6 +129,7 @@ fn initial_provenance(preset: Preset, policy: &Policy) -> BTreeMap<String, Polic
         "selfcheck.answerer",
         "selfcheck.time_box_seconds",
         "selfcheck.language",
+        "hooks.teach_back_min_lines",
         "gates",
         "scoring.half_life_days",
         "scoring.tau",
@@ -327,6 +328,16 @@ fn apply_visibility_and_selfcheck(
             &mut policy.selfcheck.language,
             sc.language.clone(),
             "selfcheck.language",
+            source,
+            provenance,
+        );
+    }
+
+    if let Some(hooks) = layer.hooks {
+        set_opt(
+            &mut policy.hooks.teach_back_min_lines,
+            hooks.teach_back_min_lines,
+            "hooks.teach_back_min_lines",
             source,
             provenance,
         );
