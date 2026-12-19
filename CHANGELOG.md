@@ -20,6 +20,7 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 ### Fixed
 
 - `fogline scan` no longer overwrites self-check scores: it reads back graded signals that git history can't rebuild and scores them with the same time and change decay, and the self-check recompute now applies change decay from a new `module_churn` table (`0003_module_churn.sql`) instead of ignoring it, so both compute the same score for the same evidence.
+- `fogline-platforms`: GitLab (`GitLabAppAdapter`, `GitLabActionAdapter`, `verify_gitlab_webhook_token`) and Azure DevOps (`AzureDevOpsAppAdapter`, `AzureDevOpsActionAdapter`, `verify_azure_devops_webhook_secret`) adapters supporting both cloud (`gitlab.com`, `dev.azure.com`) and self-managed/on-prem servers, sharing `ActionEgressGuard` and local git/HTTP security helpers with GitHub, plus a shared cross-platform parity test suite (#29).
 
 ## [0.1.0] - 2026-12-16
 
