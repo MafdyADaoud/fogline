@@ -18,7 +18,6 @@ bytes = "1"
 fogline-core.workspace = true
 fogline-parse.workspace = true
 fogline-store.workspace = true
-hex = "0.4"
 hmac = "0.13"
 http = "1"
 http-body-util = "0.1"

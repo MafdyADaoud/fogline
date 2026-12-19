@@ -4,6 +4,7 @@
 //! viewer every tool sees is fixed at startup for stdio, and taken from the verified OAuth bearer
 //! token of each HTTP request otherwise. Nothing in a request body can choose the viewer.
 
+use std::future::{Future, ready};
 use std::sync::Arc;
 
 use fogline_store::ViewerContext;
@@ -85,12 +86,12 @@ impl ServerHandler for FoglineMcp {
             .with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE)
     }
 
-    async fn list_tools(
+    fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
         _ctx: RequestContext<RoleServer>,
-    ) -> Result<ListToolsResult, ErrorData> {
-        from_manifest(tools_list_result())
+    ) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + Send + '_ {
+        ready(from_manifest(tools_list_result()))
     }
 
     async fn call_tool(
@@ -105,22 +106,22 @@ impl ServerHandler for FoglineMcp {
         Ok(from_manifest::<CallToolResult>(result)?.into())
     }
 
-    async fn list_resources(
+    fn list_resources(
         &self,
         _request: Option<PaginatedRequestParams>,
         _ctx: RequestContext<RoleServer>,
-    ) -> Result<ListResourcesResult, ErrorData> {
+    ) -> impl Future<Output = Result<ListResourcesResult, ErrorData>> + Send + '_ {
         let manifest = resources_list_result();
-        from_manifest(json!({ "resources": manifest["resources"] }))
+        ready(from_manifest(json!({ "resources": manifest["resources"] })))
     }
 
-    async fn list_resource_templates(
+    fn list_resource_templates(
         &self,
         _request: Option<PaginatedRequestParams>,
         _ctx: RequestContext<RoleServer>,
-    ) -> Result<ListResourceTemplatesResult, ErrorData> {
+    ) -> impl Future<Output = Result<ListResourceTemplatesResult, ErrorData>> + Send + '_ {
         let manifest = resources_list_result();
-        from_manifest(json!({ "resourceTemplates": manifest["resourceTemplates"] }))
+        ready(from_manifest(json!({ "resourceTemplates": manifest["resourceTemplates"] })))
     }
 
     async fn read_resource(
@@ -139,26 +140,27 @@ impl ServerHandler for FoglineMcp {
         }
     }
 
-    async fn list_prompts(
+    fn list_prompts(
         &self,
         _request: Option<PaginatedRequestParams>,
         _ctx: RequestContext<RoleServer>,
-    ) -> Result<ListPromptsResult, ErrorData> {
-        from_manifest(prompts_list_result())
+    ) -> impl Future<Output = Result<ListPromptsResult, ErrorData>> + Send + '_ {
+        ready(from_manifest(prompts_list_result()))
     }
 
-    async fn get_prompt(
+    fn get_prompt(
         &self,
         request: GetPromptRequestParams,
         _ctx: RequestContext<RoleServer>,
-    ) -> Result<GetPromptResponse, ErrorData> {
+    ) -> impl Future<Output = Result<GetPromptResponse, ErrorData>> + Send + '_ {
         let args = Value::Object(request.arguments.unwrap_or_default());
-        match self.state.get_prompt(&request.name, &args) {
-            Some(result) => Ok(from_manifest::<GetPromptResult>(result)?.into()),
+        let result = match self.state.get_prompt(&request.name, &args) {
+            Some(result) => from_manifest::<GetPromptResult>(result).map(Into::into),
             None => {
                 Err(ErrorData::invalid_params(format!("unknown prompt `{}`", request.name), None))
             }
-        }
+        };
+        ready(result)
     }
 }
 

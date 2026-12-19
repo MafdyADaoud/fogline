@@ -728,7 +728,6 @@ dependencies = [
  "fogline-core",
  "fogline-parse",
  "fogline-store",
- "hex",
  "hmac",
  "http",
  "http-body-util",
