@@ -91,7 +91,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
 
 - [x] **P4-01** Agent hooks: Claude Code first, then Cursor, Copilot, Codex
   - Hooks never block or slow the agent; teach-back offered only above the threshold
-- [ ] **P4-02** MCP v2: `teach_back`, `record_decision`, `team_health`, resources and prompts
+- [x] **P4-02** MCP v2: `teach_back`, `record_decision`, `team_health`, resources and prompts
   - `team_health` refused for non-leads
 - [ ] **P4-03** VS Code extension on the WASM engine: fog in the gutter, "2-minute brief?" on unfamiliar modules
   - Works offline with a local scan

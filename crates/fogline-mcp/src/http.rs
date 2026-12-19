@@ -31,7 +31,9 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use crate::auth::{AuthError, OAuthConfig, protected_resource_metadata, verify_bearer_jwt};
+use crate::auth::{
+    AuthError, DEFAULT_WRITE_SCOPE, OAuthConfig, protected_resource_metadata, verify_bearer_jwt,
+};
 use crate::error::McpError;
 use crate::server::{AuthenticatedViewer, FoglineMcp};
 use crate::tools::McpServerState;
@@ -156,7 +158,7 @@ impl Gate {
                 json_response(StatusCode::OK, &[], body)
             }
             MCP_PATH => {
-                let (sub, viewer) = match self.authenticate(&req) {
+                let (sub, viewer, can_write) = match self.authenticate(&req) {
                     Ok(ok) => ok,
                     Err(resp) => return resp,
                 };
@@ -176,7 +178,7 @@ impl Gate {
                     );
                 }
                 let is_delete = req.method() == Method::DELETE;
-                req.extensions_mut().insert(AuthenticatedViewer(viewer));
+                req.extensions_mut().insert(AuthenticatedViewer { viewer, can_write });
 
                 let resp = self.service.handle(req).await;
 
@@ -214,7 +216,7 @@ impl Gate {
     fn authenticate(
         &self,
         req: &Request<Incoming>,
-    ) -> Result<(String, fogline_store::ViewerContext), Response<HttpBody>> {
+    ) -> Result<(String, fogline_store::ViewerContext, bool), Response<HttpBody>> {
         let oauth = &self.state.oauth;
         let metadata_url = metadata_url_for(oauth);
         let auth_header =
@@ -230,7 +232,10 @@ impl Gate {
             ));
         };
         match verify_bearer_jwt(token, oauth, current_unix_secs()) {
-            Ok((claims, viewer)) => Ok((claims.sub, viewer)),
+            Ok((claims, viewer)) => {
+                let can_write = claims.has_scope(DEFAULT_WRITE_SCOPE);
+                Ok((claims.sub, viewer, can_write))
+            }
             Err(AuthError::Unauthorized(msg)) => {
                 let chal = format!(
                     r#"Bearer realm="fogline-mcp", error="invalid_token", resource_metadata="{metadata_url}""#

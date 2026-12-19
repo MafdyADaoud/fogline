@@ -1,5 +1,5 @@
-//! `fogline mcp`: serve the Fogline MCP v1 read tools over stdio or OAuth-protected Streamable
-//! HTTP (`P3-06`).
+//! `fogline mcp`: serve the Fogline MCP v1 and v2 tools over stdio or OAuth-protected Streamable
+//! HTTP (`P3-06`, `P4-02`).
 
 use std::collections::BTreeSet;
 use std::env;
@@ -79,12 +79,22 @@ pub fn run_mcp_command(args: &McpCliArgs) -> Result<()> {
             Some(repo) => repo.id,
             None => repo_id,
         };
+        let llm = env::var(&resolved.policy.llm.key_env).ok().filter(|s| !s.trim().is_empty()).map(
+            |_| {
+                Arc::new(crate::llm_env::LazyEnvProvider::from_policy(
+                    resolved.policy.llm.provider,
+                    &resolved.policy.llm.key_env,
+                    None,
+                )) as Arc<dyn fogline_llm::LlmProvider>
+            },
+        );
         let state = McpServerState {
             store: store.clone(),
             repo_id: stored_repo_id,
             repo_root: Some(args.path.clone()),
             policy: resolved,
             knowledge_key,
+            llm,
         };
 
         if let Some(mut oauth_cfg) = oauth {

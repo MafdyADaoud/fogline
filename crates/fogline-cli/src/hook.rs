@@ -554,7 +554,7 @@ fn format_teach_back_offer(total_lines: u64, threshold: u64, critical_files: &[S
 
     format!(
         "Fogline teach-back (optional, ~2 min): {reason}.\n\
-         Run `fogline check` for a private self-check on what changed.\n\
+         Run `fogline check`, or ask your agent to call the Fogline MCP `teach_back` tool.\n\
          Skipping is always allowed and costs nothing."
     )
 }
@@ -1071,7 +1071,7 @@ mod tests {
         let msg = handle_stop(&dir.0, br#"{"session_id":"s1"}"#).expect("offer teach-back");
         assert!(msg.contains("20 changed lines"), "{msg}");
         assert!(msg.contains("fogline check"), "{msg}");
-        assert!(!msg.contains("teach_back"), "no MCP `teach_back` tool exists yet: {msg}");
+        assert!(msg.contains("MCP `teach_back`"), "{msg}");
         assert!(handle_stop(&dir.0, br#"{"session_id":"s1"}"#).is_none(), "offer once per session");
 
         let crit = serde_json::json!({

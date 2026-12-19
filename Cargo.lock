@@ -726,6 +726,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "fogline-core",
+ "fogline-llm",
  "fogline-parse",
  "fogline-store",
  "hmac",
@@ -2686,6 +2687,7 @@ dependencies = [
  "tracing",
  "unicode-general-category",
  "unicode-normalization",
+ "url",
  "uuid",
 ]
 

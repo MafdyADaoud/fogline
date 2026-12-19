@@ -30,7 +30,7 @@ Each adapter runs the same CLI contract:
 - `fogline hook <agent> --event stop`: sums the session's changed lines and checks whether total
   lines `>= hooks.teach_back_min_lines` (default `150` in `.fogline.yml`) or any edited file belongs
   to a critical module (via `scoring.critical_paths` or `.fogline/fogline.db`). Stays silent below
-  threshold; above threshold, offers a non-blocking 2-minute teach-back (`fogline check`) once per
+  threshold; above threshold, offers a non-blocking 2-minute teach-back (`fogline check` or the MCP `teach_back` tool) once per
   session. Claude Code and Codex get it as a `systemMessage` notice (Codex requires JSON from
   `Stop`); Cursor and Copilot get plain text. Skipping is always allowed and costs nothing. Always
   exits `0`.

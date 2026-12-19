@@ -154,7 +154,7 @@ async fn seeded_state(visibility: VisibilityLevel) -> McpServerState {
     };
     let policy = resolve_policy(Preset::Balanced, &[(PolicySource::Repo, layer)], None)
         .expect("resolve policy");
-    McpServerState { store, repo_id, repo_root: None, policy, knowledge_key: key }
+    McpServerState { store, repo_id, repo_root: None, policy, knowledge_key: key, llm: None }
 }
 
 fn token(
@@ -249,6 +249,9 @@ async fn stdio_full_claude_code_handshake_and_all_five_tools() {
             "coverage_risk",
             "my_learning_path",
             "search_knowledge",
+            "teach_back",
+            "record_decision",
+            "team_health",
         ]
     );
 
@@ -273,10 +276,22 @@ async fn stdio_full_claude_code_handshake_and_all_five_tools() {
             .contains("coverage_risk")
     );
     assert!(
+        r[&13]["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .expect("p")
+            .contains("src/payments")
+    );
+    assert!(
         r[&14]["result"]["messages"][0]["content"]["text"]
             .as_str()
             .expect("p")
             .contains("my_learning_path")
+    );
+    assert!(
+        r[&14]["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .expect("p")
+            .contains("src/auth")
     );
     let templates: Vec<&str> = r[&15]["result"]["resourceTemplates"]
         .as_array()
