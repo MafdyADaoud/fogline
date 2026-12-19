@@ -4,6 +4,7 @@ mod brief;
 mod digest;
 mod gate;
 mod glob;
+mod hook;
 mod llm_env;
 mod map;
 mod mcp_cmd;
@@ -202,15 +203,8 @@ enum Command {
     },
     /// Start the MCP server so AI agents can ask who understands what.
     Mcp(mcp_cmd::McpCliArgs),
-    /// Install or run AI-agent hooks: claude-code, cursor, copilot, codex (planned, P4-01).
-    #[command(hide = true)]
-    Hook {
-        /// Agent name.
-        agent: String,
-        /// Hook event (post-edit, stop) or `install`.
-        #[arg(long, default_value = "install")]
-        event: String,
-    },
+    /// Install or run AI-agent hooks: claude-code, cursor, copilot, codex.
+    Hook(hook::HookCliArgs),
     /// Show how the scoring model behaves on a few example signals.
     Demo,
 }
@@ -339,7 +333,7 @@ fn main() -> ExitCode {
             }))
         }
         Command::Mcp(args) => exit_from(mcp_cmd::run_mcp_command(&args)),
-        Command::Hook { .. } => coming("fogline hook", "P4-01"),
+        Command::Hook(args) => exit_from(hook::run_hook_command(&args)),
     }
 }
 
@@ -410,14 +404,6 @@ fn exit_from(result: anyhow::Result<()>) -> ExitCode {
 fn shell_arg(path: &std::path::Path) -> String {
     let shown = path.display().to_string();
     if shown.contains(char::is_whitespace) { format!("\"{shown}\"") } else { shown }
-}
-
-fn coming(command: &str, task: &str) -> ExitCode {
-    eprintln!(
-        "{command} is not implemented yet (roadmap task {task}).\n\
-         Follow progress or help build it: https://github.com/MafdyADaoud/fogline"
-    );
-    ExitCode::from(2)
 }
 
 fn demo() {

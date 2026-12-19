@@ -265,18 +265,12 @@ fn help_lists_only_commands_that_work() {
     let out = Command::new(fogline_bin()).arg("--help").output().expect("run fogline --help");
     assert!(out.status.success());
     let help = String::from_utf8_lossy(&out.stdout);
-    for shown in
-        ["scan", "map", "profile", "brief", "check", "gate", "digest", "policy", "mcp", "demo"]
-    {
+    for shown in [
+        "scan", "map", "profile", "brief", "check", "gate", "digest", "policy", "mcp", "hook",
+        "demo",
+    ] {
         assert!(help.contains(&format!("  {shown} ")), "`{shown}` missing from help: {help}");
     }
-    assert!(!help.contains("  hook "), "`hook` should be hidden: {help}");
-
-    // Planned commands still answer with a clear message and exit code 2.
-    let hook =
-        Command::new(fogline_bin()).args(["hook", "claude-code"]).output().expect("run hook");
-    assert_eq!(hook.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&hook.stderr).contains("not implemented yet"));
 
     // Streamable HTTP MCP refuses to start without an OAuth secret.
     let mcp_http = Command::new(fogline_bin())
@@ -958,4 +952,295 @@ fn profile_without_a_scan_database_says_what_to_do() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("fogline scan"));
     assert!(!dir.path.join(".fogline/fogline.db").exists(), "profile must not create a database");
+}
+
+#[test]
+fn hook_install_matches_templates_and_preserves_existing_hooks() {
+    let cases = [
+        ("claude-code", ".claude/settings.json", "claude-code.settings.json"),
+        ("cursor", ".cursor/hooks.json", "cursor.hooks.json"),
+        ("copilot", ".github/hooks/fogline.json", "copilot.fogline.json"),
+        ("codex", ".codex/hooks.json", "codex.hooks.json"),
+    ];
+
+    for (agent, rel_path, template_name) in cases {
+        let dir = TempDir::new(&format!("hook-install-{agent}"));
+        let target = dir.path.join(rel_path);
+        fs::create_dir_all(target.parent().expect("parent")).expect("mkdir");
+        fs::write(
+            &target,
+            r#"{"userSetting": 42, "hooks": {"UserHook": [{"command": "echo keep-me"}]}}"#,
+        )
+        .expect("write existing");
+
+        let first = Command::new(fogline_bin())
+            .args(["hook", "install", agent])
+            .arg(&dir.path)
+            .output()
+            .expect("first install");
+        assert!(first.status.success(), "{agent}: {}", String::from_utf8_lossy(&first.stderr));
+        let first_body = fs::read_to_string(&target).expect("read first");
+
+        let second = Command::new(fogline_bin())
+            .args(["hook", "install", agent])
+            .arg(&dir.path)
+            .output()
+            .expect("second install");
+        assert!(second.status.success(), "{agent}: {}", String::from_utf8_lossy(&second.stderr));
+        let second_body = fs::read_to_string(&target).expect("read second");
+        assert_eq!(first_body, second_body, "{agent} install must be idempotent");
+
+        let installed: serde_json::Value = serde_json::from_str(&second_body).expect("parse");
+        assert_eq!(installed["userSetting"], 42);
+        assert_eq!(installed["hooks"]["UserHook"][0]["command"], "echo keep-me");
+
+        // Fresh install matches the committed reference template verbatim (as JSON).
+        let fresh = TempDir::new(&format!("hook-fresh-{agent}"));
+        let out = Command::new(fogline_bin())
+            .args(["hook", "install", agent])
+            .arg(&fresh.path)
+            .output()
+            .expect("fresh install");
+        assert!(out.status.success(), "{agent}: {}", String::from_utf8_lossy(&out.stderr));
+        let actual: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(fresh.path.join(rel_path)).expect("read"))
+                .expect("parse actual");
+        let template_path = repo_root().join("integrations/agent-hooks").join(template_name);
+        let expected: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(template_path).expect("read template"))
+                .expect("parse template");
+        assert_eq!(actual, expected, "{agent} installed config diverged from template");
+    }
+}
+
+fn run_hook_with_stdin(
+    args: &[&str],
+    repo: &Path,
+    stdin_bytes: &[u8],
+    git_ai_installed: &str,
+) -> std::process::Output {
+    let mut child = Command::new(fogline_bin())
+        .args(args)
+        .arg(repo)
+        .env("FOGLINE_GIT_AI_INSTALLED", git_ai_installed)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn fogline hook");
+    if let Some(mut stdin) = child.stdin.take() {
+        use std::io::Write as _;
+        let _ = stdin.write_all(stdin_bytes);
+    }
+    child.wait_with_output().expect("wait fogline hook")
+}
+
+#[test]
+fn hook_post_edit_is_fail_open_skips_git_ai_and_stores_no_snippets() {
+    let dir = TempDir::new("hook-post-edit");
+    run_git(&dir.path, &["init", "-q", "-b", "main"]);
+
+    // Empty and malformed stdin fail open quickly with exit 0.
+    for payload in [&b""[..], &b"{not valid json"[..]] {
+        let start = Instant::now();
+        let out = run_hook_with_stdin(
+            &["hook", "claude-code", "--event", "post-edit"],
+            &dir.path,
+            payload,
+            "0",
+        );
+        assert!(out.status.success(), "hook must exit 0 on bad stdin");
+        assert!(start.elapsed().as_secs() < 5, "hook took too long: {:?}", start.elapsed());
+    }
+
+    let edit_payload = serde_json::json!({
+        "session_id": "../../escape/sess-42",
+        "tool_input": {
+            "file_path": "src/feature.rs",
+            "old_string": "let token = \"DO_NOT_STORE_OLD\";\n",
+            "new_string": "let token = \"DO_NOT_STORE_NEW\";\nlet added = true;\n"
+        }
+    });
+    let edit_bytes = serde_json::to_vec(&edit_payload).expect("encode");
+
+    // Git AI installed -> skip recording.
+    let skipped = run_hook_with_stdin(
+        &["hook", "claude-code", "--event", "post-edit"],
+        &dir.path,
+        &edit_bytes,
+        "1",
+    );
+    assert!(skipped.status.success());
+    assert!(
+        !dir.path.join(".fogline/hooks/sessions").exists(),
+        "must not record when Git AI is installed"
+    );
+
+    // Git AI absent -> record code-free metadata in git-ignored session log.
+    let recorded = run_hook_with_stdin(
+        &["hook", "claude-code", "--event", "post-edit"],
+        &dir.path,
+        &edit_bytes,
+        "0",
+    );
+    assert!(recorded.status.success());
+    let log_path = dir.path.join(".fogline/hooks/sessions/escape_sess-42.jsonl");
+    let content = fs::read_to_string(&log_path).expect("read session log");
+    assert!(!content.contains("DO_NOT_STORE"), "session log must not store source code: {content}");
+    assert!(content.contains("\"file\":\"src/feature.rs\""), "{content}");
+    assert!(content.contains("\"changed_lines\":3"), "{content}");
+
+    let ignored = Command::new("git")
+        .arg("-C")
+        .arg(&dir.path)
+        .args(["check-ignore", "-q", ".fogline/hooks/sessions/escape_sess-42.jsonl"])
+        .status()
+        .expect("check-ignore");
+    assert!(ignored.success(), "hook session logs must be git-ignored");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = fs::metadata(&log_path).expect("metadata").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+}
+
+#[test]
+fn hook_stop_offers_teach_back_only_above_threshold_or_on_critical_module() {
+    let dir = TempDir::new("hook-stop");
+    run_git(&dir.path, &["init", "-q", "-b", "main"]);
+
+    // Default threshold is 150 lines: 149 lines stays silent, +1 line offers teach-back.
+    let p149 = serde_json::json!({
+        "session_id": "default-thr",
+        "file_path": "src/util.rs",
+        "changed_lines": 149
+    });
+    assert!(
+        run_hook_with_stdin(
+            &["hook", "cursor", "--event", "post-edit"],
+            &dir.path,
+            &serde_json::to_vec(&p149).expect("json"),
+            "0",
+        )
+        .status
+        .success()
+    );
+    let silent = run_hook_with_stdin(
+        &["hook", "cursor", "--event", "stop"],
+        &dir.path,
+        br#"{"session_id":"default-thr"}"#,
+        "0",
+    );
+    assert!(silent.status.success());
+    assert!(
+        String::from_utf8_lossy(&silent.stdout).trim().is_empty(),
+        "149 lines should stay silent, got: {}",
+        String::from_utf8_lossy(&silent.stdout)
+    );
+
+    let p1 = serde_json::json!({
+        "session_id": "default-thr",
+        "file_path": "src/util.rs",
+        "changed_lines": 1
+    });
+    assert!(
+        run_hook_with_stdin(
+            &["hook", "cursor", "--event", "post-edit"],
+            &dir.path,
+            &serde_json::to_vec(&p1).expect("json"),
+            "0",
+        )
+        .status
+        .success()
+    );
+    let offer = run_hook_with_stdin(
+        &["hook", "cursor", "--event", "stop"],
+        &dir.path,
+        br#"{"session_id":"default-thr"}"#,
+        "0",
+    );
+    assert!(offer.status.success(), "stop hook must never block");
+    let offer_out = String::from_utf8_lossy(&offer.stdout);
+    assert!(offer_out.contains("150 changed lines"), "{offer_out}");
+    assert!(offer_out.contains("fogline check"), "{offer_out}");
+    assert!(!offer_out.contains("teach_back"), "no MCP `teach_back` tool exists yet: {offer_out}");
+    assert!(offer_out.contains("Skipping is always allowed"), "{offer_out}");
+
+    // Critical module detected from local scan DB even below line threshold.
+    let crit_repo = materialize_fixture("single-expert-critical");
+    let scan = Command::new(fogline_bin())
+        .arg("scan")
+        .arg(&crit_repo.path)
+        .args(["--months", "0"])
+        .output()
+        .expect("scan single-expert-critical");
+    assert!(scan.status.success(), "{}", String::from_utf8_lossy(&scan.stderr));
+
+    let crit_edit = serde_json::json!({
+        "session_id": "crit-db",
+        "file_path": "src/payments/charge.rs",
+        "changed_lines": 1
+    });
+    assert!(
+        run_hook_with_stdin(
+            &["hook", "copilot", "--event", "post-edit"],
+            &crit_repo.path,
+            &serde_json::to_vec(&crit_edit).expect("json"),
+            "0",
+        )
+        .status
+        .success()
+    );
+    let crit_offer = run_hook_with_stdin(
+        &["hook", "copilot", "--event", "stop"],
+        &crit_repo.path,
+        br#"{"session_id":"crit-db"}"#,
+        "0",
+    );
+    assert!(crit_offer.status.success());
+    let crit_out = String::from_utf8_lossy(&crit_offer.stdout);
+    assert!(crit_out.contains("critical module touched"), "{crit_out}");
+    assert!(crit_out.contains("src/payments/charge.rs"), "{crit_out}");
+}
+
+#[test]
+fn hook_stop_for_claude_code_is_a_json_notice_offered_once_per_session() {
+    let dir = TempDir::new("hook-stop-json");
+    run_git(&dir.path, &["init", "-q", "-b", "main"]);
+    let edit = serde_json::json!({
+        "session_id": "cc-1",
+        "tool_input": { "file_path": "src/big.rs", "content": "x\n".repeat(200) }
+    });
+    let rec = run_hook_with_stdin(
+        &["hook", "claude-code", "--event", "post-edit"],
+        &dir.path,
+        &serde_json::to_vec(&edit).expect("json"),
+        "0",
+    );
+    assert!(rec.status.success());
+
+    let first = run_hook_with_stdin(
+        &["hook", "claude-code", "--event", "stop"],
+        &dir.path,
+        br#"{"session_id":"cc-1"}"#,
+        "0",
+    );
+    assert!(first.status.success());
+    let notice: serde_json::Value =
+        serde_json::from_slice(&first.stdout).expect("Stop output must be JSON");
+    let message = notice["systemMessage"].as_str().expect("systemMessage");
+    assert!(message.contains("200 changed lines"), "{message}");
+    assert!(notice.get("decision").is_none(), "must never ask the agent to continue");
+
+    // `Stop` fires every turn; the offer is made once.
+    let second = run_hook_with_stdin(
+        &["hook", "claude-code", "--event", "stop"],
+        &dir.path,
+        br#"{"session_id":"cc-1"}"#,
+        "0",
+    );
+    assert!(second.status.success());
+    assert!(second.stdout.is_empty(), "{}", String::from_utf8_lossy(&second.stdout));
 }

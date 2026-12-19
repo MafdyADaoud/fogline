@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "hooks": {
+    "postToolUse": [
+      {
+        "type": "command",
+        "bash": "fogline hook copilot --event post-edit",
+        "powershell": "fogline hook copilot --event post-edit"
+      }
+    ],
+    "sessionEnd": [
+      {
+        "type": "command",
+        "bash": "fogline hook copilot --event stop",
+        "powershell": "fogline hook copilot --event stop"
+      }
+    ]
+  }
+}

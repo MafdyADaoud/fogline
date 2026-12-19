@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "hooks": {
+    "afterFileEdit": [
+      {
+        "command": "fogline hook cursor --event post-edit"
+      }
+    ],
+    "stop": [
+      {
+        "command": "fogline hook cursor --event stop"
+      }
+    ]
+  }
+}

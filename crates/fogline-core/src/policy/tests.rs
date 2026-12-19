@@ -455,6 +455,7 @@ fn unsupported_version_and_full_layer_serde_round_trip() {
             time_box_seconds: None,
             language: Some("en".to_string()),
         }),
+        hooks: Some(super::HookLayer { teach_back_min_lines: Some(150) }),
         gates: Some(vec![GateRule {
             name: "core-soft-gate".to_string(),
             paths: vec!["crates/fogline-core/**".to_string()],
@@ -1222,4 +1223,49 @@ fn org_floor_serde_omits_empty_and_stays_backwards_compatible() {
     let encoded = serde_json::to_string(&full).expect("encode full floor");
     let decoded: OrgFloor = serde_json::from_str(&encoded).expect("decode full floor");
     assert_eq!(decoded, full);
+}
+
+#[test]
+fn hooks_policy_defaults_cascade_and_range() {
+    for preset in [Preset::Startup, Preset::Balanced, Preset::Regulated] {
+        let resolved = resolve_policy(preset, &[], None).expect("resolve default hooks");
+        assert_eq!(resolved.policy.hooks.teach_back_min_lines, 150);
+        assert_eq!(
+            resolved.source_of("hooks.teach_back_min_lines"),
+            Some(&PolicySource::Preset(preset))
+        );
+    }
+
+    let layers = [(
+        PolicySource::Repo,
+        PolicyLayer {
+            hooks: Some(super::HookLayer { teach_back_min_lines: Some(75) }),
+            ..Default::default()
+        },
+    )];
+    let resolved = resolve_policy(Preset::Balanced, &layers, None).expect("resolve override");
+    assert_eq!(resolved.policy.hooks.teach_back_min_lines, 75);
+    assert_eq!(resolved.source_of("hooks.teach_back_min_lines"), Some(&PolicySource::Repo));
+
+    let bad_layers = [(
+        PolicySource::Team,
+        PolicyLayer {
+            hooks: Some(super::HookLayer { teach_back_min_lines: Some(0) }),
+            ..Default::default()
+        },
+    )];
+    let err = resolve_policy(Preset::Balanced, &bad_layers, None).expect_err("reject zero");
+    match err {
+        PolicyError::OutOfRange { ref key, ref value, ref layer, .. } => {
+            assert_eq!(key, "hooks.teach_back_min_lines");
+            assert_eq!(value, "0");
+            assert_eq!(*layer, PolicySource::Team);
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+
+    let mut json = serde_json::to_value(Policy::from_preset(Preset::Balanced)).expect("to json");
+    json.as_object_mut().expect("object").remove("hooks");
+    let decoded: Policy = serde_json::from_value(json).expect("decode legacy policy");
+    assert_eq!(decoded.hooks, super::HookPolicy::default());
 }
