@@ -2,7 +2,7 @@
   "hooks": {
     "PostToolUse": [
       {
-        "matcher": "",
+        "matcher": "apply_patch|Edit|Write",
         "hooks": [
           {
             "type": "command",

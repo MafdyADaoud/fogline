@@ -1165,7 +1165,7 @@ fn hook_stop_offers_teach_back_only_above_threshold_or_on_critical_module() {
     let offer_out = String::from_utf8_lossy(&offer.stdout);
     assert!(offer_out.contains("150 changed lines"), "{offer_out}");
     assert!(offer_out.contains("fogline check"), "{offer_out}");
-    assert!(offer_out.contains("teach_back"), "{offer_out}");
+    assert!(!offer_out.contains("teach_back"), "no MCP `teach_back` tool exists yet: {offer_out}");
     assert!(offer_out.contains("Skipping is always allowed"), "{offer_out}");
 
     // Critical module detected from local scan DB even below line threshold.
@@ -1203,4 +1203,44 @@ fn hook_stop_offers_teach_back_only_above_threshold_or_on_critical_module() {
     let crit_out = String::from_utf8_lossy(&crit_offer.stdout);
     assert!(crit_out.contains("critical module touched"), "{crit_out}");
     assert!(crit_out.contains("src/payments/charge.rs"), "{crit_out}");
+}
+
+#[test]
+fn hook_stop_for_claude_code_is_a_json_notice_offered_once_per_session() {
+    let dir = TempDir::new("hook-stop-json");
+    run_git(&dir.path, &["init", "-q", "-b", "main"]);
+    let edit = serde_json::json!({
+        "session_id": "cc-1",
+        "tool_input": { "file_path": "src/big.rs", "content": "x\n".repeat(200) }
+    });
+    let rec = run_hook_with_stdin(
+        &["hook", "claude-code", "--event", "post-edit"],
+        &dir.path,
+        &serde_json::to_vec(&edit).expect("json"),
+        "0",
+    );
+    assert!(rec.status.success());
+
+    let first = run_hook_with_stdin(
+        &["hook", "claude-code", "--event", "stop"],
+        &dir.path,
+        br#"{"session_id":"cc-1"}"#,
+        "0",
+    );
+    assert!(first.status.success());
+    let notice: serde_json::Value =
+        serde_json::from_slice(&first.stdout).expect("Stop output must be JSON");
+    let message = notice["systemMessage"].as_str().expect("systemMessage");
+    assert!(message.contains("200 changed lines"), "{message}");
+    assert!(notice.get("decision").is_none(), "must never ask the agent to continue");
+
+    // `Stop` fires every turn; the offer is made once.
+    let second = run_hook_with_stdin(
+        &["hook", "claude-code", "--event", "stop"],
+        &dir.path,
+        br#"{"session_id":"cc-1"}"#,
+        "0",
+    );
+    assert!(second.status.success());
+    assert!(second.stdout.is_empty(), "{}", String::from_utf8_lossy(&second.stdout));
 }

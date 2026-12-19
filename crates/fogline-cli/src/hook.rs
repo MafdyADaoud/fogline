@@ -181,7 +181,6 @@ impl HookAgent {
                     &post_cmd,
                     json!({
                         "type": "command",
-                        "matcher": "edit|write",
                         "bash": post_cmd,
                         "powershell": post_cmd
                     }),
@@ -203,7 +202,7 @@ impl HookAgent {
                     "PostToolUse",
                     &post_cmd,
                     json!({
-                        "matcher": "",
+                        "matcher": "apply_patch|Edit|Write",
                         "hooks": [{
                             "type": "command",
                             "command": post_cmd
@@ -339,10 +338,10 @@ pub fn run_hook_command(args: &HookCliArgs) -> Result<()> {
             let _ = handle_post_edit(agent, &repo_path, &stdin, now, is_git_ai_installed());
             Ok(())
         }
-        HookInvocation::Stop { agent: _, repo_path } => {
+        HookInvocation::Stop { agent, repo_path } => {
             let stdin = read_stdin_bounded();
             if let Some(message) = handle_stop(&repo_path, &stdin) {
-                println!("{message}");
+                println!("{}", render_stop_output(agent, &message));
             }
             Ok(())
         }
@@ -403,14 +402,23 @@ fn handle_post_edit(
         Ok(v) => v,
         Err(_) => return Ok(()),
     };
-    let Some(file) = extract_file_path(&payload, repo_path) else {
-        return Ok(());
+    let edits: Vec<(String, u64)> = match extract_apply_patch(&payload) {
+        Some(patch) => parse_apply_patch(patch)
+            .into_iter()
+            .filter_map(|(file, lines)| Some((relativize_to_repo(&file, repo_path)?, lines)))
+            .collect(),
+        None => extract_file_path(&payload, repo_path)
+            .map(|file| (file, extract_changed_lines(&payload)))
+            .into_iter()
+            .collect(),
     };
+    // Edits outside the repository say nothing about its modules.
+    let edits: Vec<(String, u64)> =
+        edits.into_iter().filter(|(file, _)| is_inside_repo(file)).collect();
+    if edits.is_empty() {
+        return Ok(());
+    }
     let session_id = extract_session_id(&payload);
-    let changed_lines = extract_changed_lines(&payload);
-
-    let event =
-        HookEditEvent { ts: now_ts, agent: agent.as_str().to_string(), file, changed_lines };
 
     let state_dir = repo_path.join(".fogline");
     ignore_state_dir(&state_dir)?;
@@ -419,10 +427,60 @@ fn handle_post_edit(
         .with_context(|| format!("failed to create `{}`", sessions_dir.display()))?;
 
     let log_path = sessions_dir.join(format!("{session_id}.jsonl"));
-    let mut line = serde_json::to_string(&event)?;
-    line.push('\n');
-    append_private_file(&log_path, &line)?;
+    let mut lines = String::new();
+    for (file, changed_lines) in edits {
+        let event =
+            HookEditEvent { ts: now_ts, agent: agent.as_str().to_string(), file, changed_lines };
+        lines.push_str(&serde_json::to_string(&event)?);
+        lines.push('\n');
+    }
+    append_private_file(&log_path, &lines)?;
     Ok(())
+}
+
+/// A relative path that stays inside the repository (no absolute path, no `..` segment).
+fn is_inside_repo(rel: &str) -> bool {
+    !rel.is_empty()
+        && !rel.starts_with('/')
+        && !rel.contains(':')
+        && !rel.split('/').any(|seg| seg == "..")
+}
+
+/// The patch text of a Codex `apply_patch` call (`tool_input.command`), if this is one.
+fn extract_apply_patch(payload: &Value) -> Option<&str> {
+    let input = payload.get("tool_input")?;
+    let command = match input.get("command")? {
+        Value::String(s) => s.as_str(),
+        // Some Codex builds pass the argv form: `["apply_patch", "<patch>"]`.
+        Value::Array(items) => items.iter().rev().find_map(Value::as_str)?,
+        _ => return None,
+    };
+    command.contains("*** Begin Patch").then_some(command)
+}
+
+/// Changed-line counts per file in a Codex `apply_patch` envelope. Only the counts are kept:
+/// the patch text itself is dropped once counted.
+fn parse_apply_patch(patch: &str) -> Vec<(String, u64)> {
+    let mut out: Vec<(String, u64)> = Vec::new();
+    for line in patch.lines() {
+        let header = ["*** Add File: ", "*** Update File: ", "*** Delete File: "]
+            .iter()
+            .find_map(|prefix| line.strip_prefix(prefix));
+        if let Some(path) = header {
+            out.push((path.trim().to_string(), 0));
+        } else if let Some(path) = line.strip_prefix("*** Move to: ") {
+            if let Some(last) = out.last_mut() {
+                last.0 = path.trim().to_string();
+            }
+        } else if line.starts_with("***") {
+            // `*** Begin Patch`, `*** End Patch`, `*** End of File`.
+        } else if (line.starts_with('+') || line.starts_with('-'))
+            && let Some(last) = out.last_mut()
+        {
+            last.1 = last.1.saturating_add(1);
+        }
+    }
+    out
 }
 
 fn handle_stop(repo_path: &Path, stdin: &[u8]) -> Option<String> {
@@ -434,6 +492,11 @@ fn handle_stop(repo_path: &Path, stdin: &[u8]) -> Option<String> {
         .join("sessions")
         .join(format!("{session_id}.jsonl"));
 
+    // Claude Code and Codex fire `Stop` at the end of every turn: offer once per session.
+    let offered_marker = log_path.with_extension("offered");
+    if offered_marker.exists() {
+        return None;
+    }
     let events = read_session_events(&log_path);
     if events.is_empty() {
         return None;
@@ -451,7 +514,22 @@ fn handle_stop(repo_path: &Path, stdin: &[u8]) -> Option<String> {
         return None;
     }
 
+    // If the marker can't be written, offer anyway: repeating the offer beats losing it.
+    let _ = append_private_file(&offered_marker, "");
     Some(format_teach_back_offer(total_lines, threshold, &critical_files))
+}
+
+/// Render a teach-back offer the way `agent` shows it to the user without blocking.
+///
+/// Claude Code only shows a `Stop` hook's plain stdout in transcript mode, and Codex rejects plain
+/// text from `Stop`, so both get `{"systemMessage": ...}`, which each surfaces as a notice and
+/// which never asks the agent to continue. Cursor and Copilot get plain text: their stop events
+/// either ignore output or would turn a JSON `followup_message` into a new prompt.
+fn render_stop_output(agent: HookAgent, message: &str) -> String {
+    match agent {
+        HookAgent::ClaudeCode | HookAgent::Codex => json!({ "systemMessage": message }).to_string(),
+        HookAgent::Cursor | HookAgent::Copilot => message.to_string(),
+    }
 }
 
 fn format_teach_back_offer(total_lines: u64, threshold: u64, critical_files: &[String]) -> String {
@@ -476,7 +554,7 @@ fn format_teach_back_offer(total_lines: u64, threshold: u64, critical_files: &[S
 
     format!(
         "Fogline teach-back (optional, ~2 min): {reason}.\n\
-         Run `fogline check` or ask your MCP agent to run `teach_back` to reinforce what changed.\n\
+         Run `fogline check` for a private self-check on what changed.\n\
          Skipping is always allowed and costs nothing."
     )
 }
@@ -641,7 +719,7 @@ fn extract_file_path(payload: &Value, repo_path: &Path) -> Option<String> {
             if let Some(raw) = src.get(key).and_then(Value::as_str) {
                 let trimmed = raw.trim();
                 if !trimmed.is_empty() {
-                    return Some(relativize_to_repo(trimmed, repo_path));
+                    return relativize_to_repo(trimmed, repo_path);
                 }
             }
         }
@@ -649,7 +727,8 @@ fn extract_file_path(payload: &Value, repo_path: &Path) -> Option<String> {
     None
 }
 
-fn relativize_to_repo(raw_path: &str, repo_path: &Path) -> String {
+/// `raw_path` relative to the repository root, or `None` for an absolute path outside it.
+fn relativize_to_repo(raw_path: &str, repo_path: &Path) -> Option<String> {
     let norm_file = raw_path.replace('\\', "/");
     for candidate_root in
         [repo_path.canonicalize().ok(), Some(repo_path.to_path_buf())].into_iter().flatten()
@@ -661,10 +740,13 @@ fn relativize_to_repo(raw_path: &str, repo_path: &Path) -> String {
         }
         let stripped = strip_path_prefix(&norm_file, root_trimmed);
         if let Some(rel) = stripped {
-            return normalize_rel_path(rel);
+            return Some(normalize_rel_path(rel));
         }
     }
-    normalize_rel_path(&norm_file)
+    let bytes = norm_file.as_bytes();
+    let is_absolute = norm_file.starts_with('/')
+        || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':');
+    (!is_absolute).then(|| normalize_rel_path(&norm_file))
 }
 
 fn strip_path_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
@@ -989,7 +1071,8 @@ mod tests {
         let msg = handle_stop(&dir.0, br#"{"session_id":"s1"}"#).expect("offer teach-back");
         assert!(msg.contains("20 changed lines"), "{msg}");
         assert!(msg.contains("fogline check"), "{msg}");
-        assert!(msg.contains("teach_back"), "{msg}");
+        assert!(!msg.contains("teach_back"), "no MCP `teach_back` tool exists yet: {msg}");
+        assert!(handle_stop(&dir.0, br#"{"session_id":"s1"}"#).is_none(), "offer once per session");
 
         let crit = serde_json::json!({
             "session_id": "s2",
@@ -1050,6 +1133,75 @@ mod tests {
             .is_err(),
             "bare agent name without --event should error"
         );
+    }
+
+    #[test]
+    fn codex_apply_patch_records_each_file_without_patch_text() {
+        let dir = TempDir::new("codex-patch");
+        let patch = "*** Begin Patch\n*** Update File: src/auth/token.rs\n@@ fn issue()\n-let ttl = 60;\n+let ttl = SECRET_TTL;\n+audit();\n*** Add File: src/new.rs\n+fn new() {}\n*** Delete File: ../outside.rs\n*** End Patch\n";
+        let payload = json!({
+            "session_id": "cx-1",
+            "tool_name": "apply_patch",
+            "tool_input": { "command": patch }
+        });
+        handle_post_edit(
+            HookAgent::Codex,
+            &dir.0,
+            &serde_json::to_vec(&payload).expect("json"),
+            5,
+            false,
+        )
+        .expect("record patch");
+        let raw = fs::read_to_string(dir.0.join(".fogline/hooks/sessions/cx-1.jsonl"))
+            .expect("session log");
+        assert!(!raw.contains("SECRET_TTL"), "patch text leaked: {raw}");
+        assert!(!raw.contains("outside.rs"), "file outside the repo recorded: {raw}");
+        let events: Vec<HookEditEvent> =
+            raw.lines().map(|l| serde_json::from_str(l).expect("event")).collect();
+        let got: Vec<(&str, u64)> =
+            events.iter().map(|e| (e.file.as_str(), e.changed_lines)).collect();
+        assert_eq!(got, vec![("src/auth/token.rs", 3), ("src/new.rs", 1)]);
+
+        // A Bash call matched by a broad matcher records nothing.
+        let bash = json!({"session_id": "cx-2", "tool_input": {"command": "cargo test"}});
+        handle_post_edit(
+            HookAgent::Codex,
+            &dir.0,
+            &serde_json::to_vec(&bash).expect("json"),
+            6,
+            false,
+        )
+        .expect("bash");
+        assert!(!dir.0.join(".fogline/hooks/sessions/cx-2.jsonl").exists());
+    }
+
+    #[test]
+    fn edits_outside_the_repo_are_not_recorded() {
+        let dir = TempDir::new("outside");
+        for file in ["/etc/passwd", "../sibling/x.rs", "C:/Windows/x.rs"] {
+            let payload = json!({"session_id": "out", "file_path": file, "changed_lines": 500});
+            handle_post_edit(
+                HookAgent::Cursor,
+                &dir.0,
+                &serde_json::to_vec(&payload).expect("json"),
+                1,
+                false,
+            )
+            .expect("skip");
+        }
+        assert!(!dir.0.join(".fogline/hooks/sessions/out.jsonl").exists());
+    }
+
+    #[test]
+    fn stop_output_is_json_for_claude_code_and_codex_and_text_otherwise() {
+        for agent in [HookAgent::ClaudeCode, HookAgent::Codex] {
+            let out: Value =
+                serde_json::from_str(&render_stop_output(agent, "hi")).expect("valid JSON");
+            assert_eq!(out, json!({"systemMessage": "hi"}), "{}", agent.as_str());
+        }
+        for agent in [HookAgent::Cursor, HookAgent::Copilot] {
+            assert_eq!(render_stop_output(agent, "hi"), "hi");
+        }
     }
 
     #[test]

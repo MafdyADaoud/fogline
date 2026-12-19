@@ -4,7 +4,6 @@
     "postToolUse": [
       {
         "type": "command",
-        "matcher": "edit|write",
         "bash": "fogline hook copilot --event post-edit",
         "powershell": "fogline hook copilot --event post-edit"
       }
