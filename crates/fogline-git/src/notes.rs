@@ -14,6 +14,15 @@ pub struct LineAttribution {
     pub human_lines: u64,
 }
 
+/// Merged, sorted, 1-based inclusive line ranges extracted from a note for one file.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct FileLineRanges {
+    /// 1-based inclusive line ranges attributed to an AI coding agent or model.
+    pub ai_ranges: Vec<(u64, u64)>,
+    /// 1-based inclusive line ranges explicitly attributed to a human author.
+    pub human_ranges: Vec<(u64, u64)>,
+}
+
 /// Pluggable parser for Git notes storing line-level authorship provenance.
 pub trait NoteAdapter {
     /// Short stable identifier for this adapter (used in diagnostics and metadata).
@@ -23,6 +32,15 @@ pub trait NoteAdapter {
     ///
     /// Returns `None` if the note is not in a format recognized by this adapter.
     fn parse(&self, note_body: &str) -> Option<BTreeMap<String, LineAttribution>>;
+
+    /// Parse a raw note body into per-file 1-based inclusive line ranges.
+    ///
+    /// When implemented, callers intersect these ranges with the diff hunks' added-line ranges
+    /// so small edits do not inherit attribution from untouched lines in the note. Returns
+    /// `None` if the adapter only provides whole-file counts (or does not recognize the note).
+    fn parse_ranges(&self, _note_body: &str) -> Option<BTreeMap<String, FileLineRanges>> {
+        None
+    }
 }
 
 /// Reader for [Git AI](https://github.com/acunniffe/git-ai) notes (`authorship/3.0.0`) stored
@@ -48,6 +66,24 @@ impl NoteAdapter for GitAiNoteAdapter {
     }
 
     fn parse(&self, note_body: &str) -> Option<BTreeMap<String, LineAttribution>> {
+        let ranges = self.parse_ranges(note_body)?;
+        Some(
+            ranges
+                .into_iter()
+                .map(|(file, entry)| {
+                    (
+                        file,
+                        LineAttribution {
+                            ai_lines: count_intervals(&entry.ai_ranges),
+                            human_lines: count_intervals(&entry.human_ranges),
+                        },
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    fn parse_ranges(&self, note_body: &str) -> Option<BTreeMap<String, FileLineRanges>> {
         let normalized = note_body.replace("\r\n", "\n");
         let (attestation, metadata_str) = split_note_sections(&normalized)?;
         let metadata: Value = serde_json::from_str(metadata_str.trim()).ok()?;
@@ -101,13 +137,12 @@ impl NoteAdapter for GitAiNoteAdapter {
         let result = per_file_intervals
             .into_iter()
             .map(|(file, intervals)| {
-                (
-                    file,
-                    LineAttribution {
-                        ai_lines: count_merged_lines(intervals.ai),
-                        human_lines: count_merged_lines(intervals.human),
-                    },
-                )
+                let ai_ranges = merge_intervals(intervals.ai);
+                let human_merged = merge_intervals(intervals.human);
+                // AI takes precedence when a line appears in both AI and human ranges so we
+                // never double-count lines or over-credit human authorship on conflicting notes.
+                let human_ranges = subtract_intervals(&human_merged, &ai_ranges);
+                (file, FileLineRanges { ai_ranges, human_ranges })
             })
             .collect();
 
@@ -177,12 +212,13 @@ fn parse_line_ranges(spec: &str) -> Option<Vec<(u64, u64)>> {
     Some(intervals)
 }
 
-fn count_merged_lines(mut intervals: Vec<(u64, u64)>) -> u64 {
+pub(crate) fn merge_intervals(mut intervals: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    intervals.retain(|&(start, end)| start <= end);
     if intervals.is_empty() {
-        return 0;
+        return Vec::new();
     }
     intervals.sort_unstable();
-    let mut total = 0_u64;
+    let mut merged = Vec::with_capacity(intervals.len());
     let mut cur_start = intervals[0].0;
     let mut cur_end = intervals[0].1;
 
@@ -190,12 +226,82 @@ fn count_merged_lines(mut intervals: Vec<(u64, u64)>) -> u64 {
         if start <= cur_end.saturating_add(1) {
             cur_end = cur_end.max(end);
         } else {
-            total += cur_end - cur_start + 1;
+            merged.push((cur_start, cur_end));
             cur_start = start;
             cur_end = end;
         }
     }
-    total + (cur_end - cur_start + 1)
+    merged.push((cur_start, cur_end));
+    merged
+}
+
+/// Remove every line covered by `remove` from `base`.
+///
+/// Both slices must be sorted, merged, and non-overlapping (as produced by [`merge_intervals`]).
+pub(crate) fn subtract_intervals(base: &[(u64, u64)], remove: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut out = Vec::new();
+    let mut j = 0;
+
+    for &(b_start, b_end) in base {
+        while j < remove.len() && remove[j].1 < b_start {
+            j += 1;
+        }
+        let mut cur = Some(b_start);
+        while let Some(c) = cur {
+            if j >= remove.len() || remove[j].0 > b_end {
+                break;
+            }
+            let (r_start, r_end) = remove[j];
+            if r_start > c {
+                out.push((c, r_start - 1));
+            }
+            if r_end >= b_end {
+                cur = None;
+            } else {
+                cur = Some(r_end + 1);
+                j += 1;
+            }
+        }
+        if let Some(c) = cur
+            && c <= b_end
+        {
+            out.push((c, b_end));
+        }
+    }
+    out
+}
+
+/// Count lines present in both `a` and `b`.
+///
+/// Both slices must be sorted, merged, and non-overlapping (as produced by [`merge_intervals`]).
+pub(crate) fn count_intersection(a: &[(u64, u64)], b: &[(u64, u64)]) -> u64 {
+    let mut total = 0_u64;
+    let mut i = 0;
+    let mut j = 0;
+    while i < a.len() && j < b.len() {
+        let (a_start, a_end) = a[i];
+        let (b_start, b_end) = b[j];
+        let lo = a_start.max(b_start);
+        let hi = a_end.min(b_end);
+        if lo <= hi {
+            total = total.saturating_add((hi - lo).saturating_add(1));
+        }
+        if a_end < b_end {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    total
+}
+
+/// Count total lines covered by a slice of non-overlapping inclusive intervals.
+pub(crate) fn count_intervals(intervals: &[(u64, u64)]) -> u64 {
+    // Inverted ranges from a custom adapter count as empty instead of underflowing.
+    intervals
+        .iter()
+        .filter(|&&(s, e)| s <= e)
+        .fold(0_u64, |acc, &(s, e)| acc.saturating_add((e - s).saturating_add(1)))
 }
 
 #[cfg(test)]
@@ -250,5 +356,38 @@ s_1::t_2 3-8
 {\"schema_version\": \"authorship/3.0.0\"}";
         let parsed = GitAiNoteAdapter.parse(note).expect("parse overlapping ranges");
         assert_eq!(parsed.get("src/a.rs"), Some(&LineAttribution { ai_lines: 8, human_lines: 0 }));
+    }
+
+    #[test]
+    fn ai_takes_precedence_over_overlapping_human_ranges() {
+        let note = "\
+src/a.rs s_1::t_1 3-6
+h_alice 1-8
+---
+{\"schema_version\": \"authorship/3.0.0\", \"humans\": {\"h_alice\": {}}}";
+        let ranges = GitAiNoteAdapter.parse_ranges(note).expect("parse overlapping ai and human");
+        let entry = ranges.get("src/a.rs").expect("src/a.rs entry");
+        assert_eq!(entry.ai_ranges, vec![(3, 6)]);
+        assert_eq!(entry.human_ranges, vec![(1, 2), (7, 8)]);
+
+        let counts = GitAiNoteAdapter.parse(note).expect("parse counts");
+        assert_eq!(counts.get("src/a.rs"), Some(&LineAttribution { ai_lines: 4, human_lines: 4 }));
+    }
+
+    #[test]
+    fn interval_helpers_handle_boundaries_and_max_u64() {
+        assert_eq!(merge_intervals(vec![(5, 8), (1, 3), (4, 4), (9, 2)]), vec![(1, 8)]);
+        assert_eq!(
+            subtract_intervals(&[(1, 10), (15, 20)], &[(0, 2), (5, 7), (10, 16), (19, u64::MAX)]),
+            vec![(3, 4), (8, 9), (17, 18)]
+        );
+        assert_eq!(
+            subtract_intervals(&[(1, u64::MAX)], &[(1, u64::MAX)]),
+            Vec::<(u64, u64)>::new()
+        );
+        assert_eq!(count_intersection(&[(1, 5), (10, 15)], &[(4, 11), (15, 20)]), 5);
+        assert_eq!(count_intersection(&[(1, 5)], &[(6, 10)]), 0);
+        assert_eq!(count_intersection(&[(1, 5)], &[(0, 0)]), 0);
+        assert_eq!(count_intervals(&[(1, 3), (9, 2), (5, 5)]), 4);
     }
 }

@@ -11,7 +11,7 @@ mod walk;
 pub use fogline_core as core;
 
 pub use error::GitError;
-pub use notes::{GitAiNoteAdapter, LineAttribution, NoteAdapter};
+pub use notes::{FileLineRanges, GitAiNoteAdapter, LineAttribution, NoteAdapter};
 pub use trailers::parse_ai_coauthor;
 pub use walk::{
     AttributionSource, CommitStats, FileStat, WalkOptions, list_tracked_files, walk_history,
