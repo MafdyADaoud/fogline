@@ -254,3 +254,48 @@ async fn on_disk_sqlite_file_never_contains_plaintext_answers_or_feedback() {
         );
     }
 }
+
+#[tokio::test]
+async fn completed_self_check_only_counts_for_its_own_repository() {
+    let store = seed_store().await;
+    store
+        .upsert_repo(&RepoRecord {
+            id: "repo-2".into(),
+            root_path: "/tmp/other".into(),
+            name: "other".into(),
+            default_branch: "main".into(),
+            deployment_mode: "ci_only".into(),
+        })
+        .await
+        .expect("second repo");
+    let key = OrgEncryptionKey::from_secret("test-key-material").expect("key");
+    store
+        .create_self_check(&NewSelfCheck {
+            id: "sc_9".into(),
+            repo_id: "repo-1".into(),
+            pr_or_session_ref: "pr:5".into(),
+            member_id: "alice".into(),
+            module_ids: vec![],
+            questions_json: "[]".into(),
+            token_nonce_hash: "c".repeat(64),
+            token_expires_at: 2_000,
+            created_at: 1_000,
+        })
+        .await
+        .expect("create");
+    assert!(!store.has_completed_self_check("/tmp/acme", "pr:5").await.expect("pending"));
+    let sub = SelfCheckSubmission {
+        self_check_id: "sc_9".into(),
+        expected_nonce_hash: "c".repeat(64),
+        answers_json: "[]".into(),
+        feedback_json: "[]".into(),
+        grade: 0.9,
+        seconds_spent: 10,
+        completed_at: 1_100,
+    };
+    assert!(store.complete_self_check(&sub, &key).await.expect("complete"));
+
+    assert!(store.has_completed_self_check("/tmp/acme", "pr:5").await.expect("same repo"));
+    assert!(!store.has_completed_self_check("/tmp/other", "pr:5").await.expect("other repo"));
+    assert!(!store.has_completed_self_check("/tmp/acme", "pr:6").await.expect("other PR"));
+}

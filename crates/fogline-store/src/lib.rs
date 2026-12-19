@@ -14,9 +14,9 @@ pub use fogline_core as core;
 pub use crypto::{OrgEncryptionKey, decrypt_at_rest, encrypt_at_rest};
 pub use error::StoreError;
 pub use models::{
-    CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord, MemberRole, ModuleRecord,
-    NewSelfCheck, PrivateSelfCheckResult, RepoRecord, ScoreScope, SelfCheckPromptRecord,
-    SelfCheckPublicStatus, SelfCheckStatus, SelfCheckSubmission, SignalRecord, ViewerContext,
-    VisibleScore,
+    AuditLogRecord, CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord,
+    MemberRole, ModuleRecord, NewSelfCheck, PrivateSelfCheckResult, RepoRecord, ScoreScope,
+    SelfCheckPromptRecord, SelfCheckPublicStatus, SelfCheckStatus, SelfCheckSubmission,
+    SignalRecord, ViewerContext, VisibleScore,
 };
 pub use sqlite::{ScanWriter, SqliteStore};

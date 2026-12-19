@@ -14,11 +14,16 @@
 //! `min_experts` people understand.
 
 pub mod digest;
+pub mod gate;
 pub mod policy;
 pub mod score;
 pub mod signal;
 
 pub use digest::{DigestScheduleDecision, evaluate_digest_schedule};
+pub use gate::{
+    GateBypassInput, GateDecision, GateVerdict, PrGateInput, evaluate_gate, glob_match,
+    normalize_rel_path,
+};
 pub use policy::{
     CriticalityWeights, OrgFloor, Policy, PolicyError, PolicyLayer, PolicySource, Preset,
     QuietHoursLayer, QuietHoursPolicy, ResolvedPolicy, ScoringConfig, ScoringPolicy,

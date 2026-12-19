@@ -395,3 +395,22 @@ pub struct SelfCheckPublicStatus {
     /// Completion timestamp (Unix seconds, when completed).
     pub completed_at: Option<i64>,
 }
+
+/// Append-only audit log entry recording policy changes, gate bypasses, and visibility changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditLogRecord {
+    /// Unique audit log entry ID.
+    pub id: String,
+    /// Actor identifier (for example platform login or member ID).
+    pub actor_id: String,
+    /// Action name (for example `"gate_bypass"` or `"gate_bypass_rejected"`).
+    pub action: String,
+    /// Target resource (for example `"owner/repo#42"`).
+    pub target: String,
+    /// Optional JSON snapshot before the action.
+    pub before_json: Option<String>,
+    /// Optional JSON snapshot after the action.
+    pub after_json: Option<String>,
+    /// Event timestamp in Unix seconds (UTC).
+    pub at: i64,
+}

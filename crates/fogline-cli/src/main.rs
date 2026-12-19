@@ -2,6 +2,7 @@
 
 mod brief;
 mod digest;
+mod gate;
 mod glob;
 mod llm_env;
 mod map;
@@ -120,6 +121,39 @@ enum Command {
         #[arg(long)]
         link_only: bool,
     },
+    /// Evaluate merge gates, process `/fogline bypass <reason>`, and publish a check run.
+    Gate {
+        /// Repository root path.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Pull request number (auto-detected from `GITHUB_EVENT_PATH` in Action mode).
+        #[arg(long)]
+        pr: Option<u64>,
+        /// Target `owner/name` repository (defaults to `GITHUB_REPOSITORY` in Action mode).
+        #[arg(long)]
+        repo: Option<String>,
+        /// Platform adapter mode (`action` keeps code on the runner; `app` uses the REST API).
+        #[arg(long, value_enum, default_value_t = gate::GateRunMode::Action)]
+        mode: gate::GateRunMode,
+        /// Path to an explicit `.fogline.yml` policy file.
+        #[arg(long)]
+        policy: Option<PathBuf>,
+        /// Local `SQLite` database path (defaults to `<path>/.fogline/fogline.db`).
+        #[arg(long)]
+        db: Option<PathBuf>,
+        /// Override AI-written line share (`0.0..=1.0`).
+        #[arg(long)]
+        ai_share: Option<f64>,
+        /// Trusted `login=role` mapping allowed to authorize `/fogline bypass <reason>`.
+        #[arg(long = "bypass-role")]
+        bypass_roles: Vec<String>,
+        /// Evaluate the gate without publishing a check run.
+        #[arg(long)]
+        dry_run: bool,
+        /// Override the platform REST API base URL.
+        #[arg(long)]
+        api_url: Option<String>,
+    },
     /// Render or send a team-level weekly Slack digest respecting quiet hours and working week.
     Digest {
         /// Repository root path.
@@ -144,7 +178,7 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
-    /// Validate or explain the team policy in `.fogline.yml`.
+    /// Validate, explain, or simulate the team policy in `.fogline.yml`.
     Policy {
         #[command(subcommand)]
         action: PolicyAction,
@@ -186,12 +220,17 @@ enum PolicyAction {
         #[arg(long, default_value = ".fogline.yml")]
         file: PathBuf,
     },
-    /// Show which past pull requests this policy would have gated (planned, P2-05).
-    #[command(hide = true)]
+    /// Show which past pull requests (commits) this policy would have gated.
     Simulate {
-        /// Days of history to replay.
+        /// Repository to inspect.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Days of history to replay (`0` reads full history).
         #[arg(long, default_value_t = 30)]
         days: u32,
+        /// Path to an explicit `.fogline.yml` policy file.
+        #[arg(long)]
+        file: Option<PathBuf>,
     },
 }
 
@@ -205,6 +244,29 @@ fn main() -> ExitCode {
             handle_scan(&path, months, db.as_deref(), no_store)
         }
         Command::Map { path, html: _, out, months } => handle_map(&path, &out, months),
+        Command::Gate {
+            path,
+            pr,
+            repo,
+            mode,
+            policy,
+            db,
+            ai_share,
+            bypass_roles,
+            dry_run,
+            api_url,
+        } => exit_from(gate::run_gate_command(&gate::GateCliArgs {
+            path,
+            pr,
+            repo,
+            mode,
+            policy_file: policy,
+            db,
+            ai_share,
+            bypass_roles,
+            dry_run,
+            api_url,
+        })),
         Command::Policy { action } => handle_policy(action),
         Command::Brief {
             path,
@@ -313,7 +375,9 @@ fn handle_policy(action: PolicyAction) -> ExitCode {
     match action {
         PolicyAction::Validate { file } => exit_from(policy_cmd::run_validate(&file)),
         PolicyAction::Explain { path, file } => exit_from(policy_cmd::run_explain(&file, &path)),
-        PolicyAction::Simulate { .. } => coming("fogline policy simulate", "P2-05"),
+        PolicyAction::Simulate { path, days, file } => {
+            exit_from(policy_cmd::run_simulate(&path, file.as_deref(), days))
+        }
     }
 }
 
