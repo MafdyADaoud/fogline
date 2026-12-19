@@ -15,6 +15,8 @@ pub enum HttpMethod {
     Get,
     /// `POST` request.
     Post,
+    /// `PUT` request.
+    Put,
     /// `PATCH` request.
     Patch,
 }
@@ -89,6 +91,7 @@ impl HttpTransport for ReqwestTransport {
             let method = match req.method {
                 HttpMethod::Get => reqwest::Method::GET,
                 HttpMethod::Post => reqwest::Method::POST,
+                HttpMethod::Put => reqwest::Method::PUT,
                 HttpMethod::Patch => reqwest::Method::PATCH,
             };
             let mut builder = self.client.request(method, &req.url);
