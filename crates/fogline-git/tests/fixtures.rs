@@ -424,3 +424,87 @@ fn list_tracked_files_excludes_untracked_and_ignored_files() {
     let tracked = list_tracked_files(p).expect("list tracked files");
     assert_eq!(tracked, vec![".gitignore", "src/lib.rs"]);
 }
+
+#[test]
+fn human_edit_of_two_lines_in_100_line_ai_file_is_not_credited_to_ai() {
+    let repo = TempRepo::new("git-ai-hunk-ranges");
+    let p = &repo.path;
+    run_git(p, &["init", "-b", "main", "--quiet"]);
+    run_git(p, &["config", "user.name", "Alice"]);
+    run_git(p, &["config", "user.email", "alice@example.com"]);
+
+    let make_lines = |overrides: &[(usize, &str)], count: usize| -> String {
+        (1..=count)
+            .map(|n| {
+                overrides
+                    .iter()
+                    .find(|(idx, _)| *idx == n)
+                    .map_or_else(|| format!("let line_{n} = {n};"), |(_, s)| (*s).to_string())
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n"
+    };
+    let commit_with_note = |content: String, msg: &str, note: &str| {
+        fs::write(p.join("big.rs"), content).expect("write big.rs");
+        run_git(p, &["add", "big.rs"]);
+        run_git(p, &["commit", "--quiet", "-m", msg]);
+        run_git(p, &["notes", "--ref=ai", "add", "-m", note, "HEAD"]);
+    };
+
+    let human_edit = [(50, "let line_50 = 500; // human"), (51, "let line_51 = 510; // human")];
+    let both_edits = [
+        (50, "let line_50 = 500; // human"),
+        (51, "let line_51 = 510; // human"),
+        (80, "let line_80 = 800; // unannotated"),
+        (81, "let line_81 = 810; // unannotated"),
+    ];
+
+    // Commit 1: 100-line file wholly AI-annotated.
+    commit_with_note(
+        make_lines(&[], 100),
+        "feat: add 100-line ai file",
+        "big.rs s_sess1::t_1 1-100\n---\n\
+         {\"schema_version\":\"authorship/3.0.0\",\"humans\":{},\"sessions\":{\"s_sess1\":{}}}",
+    );
+    // Commit 2: human edits lines 50-51; note marks 50-51 human and untouched 98 lines AI.
+    commit_with_note(
+        make_lines(&human_edit, 100),
+        "fix: human edits two lines",
+        "big.rs s_sess1::t_1 1-49,52-100\nh_alice 50-51\n---\n\
+         {\"schema_version\":\"authorship/3.0.0\",\"humans\":{\"h_alice\":{}},\"sessions\":{\"s_sess1\":{}}}",
+    );
+    // Commit 3: human edits lines 80-81; note marks untouched 98 lines AI and omits 80-81.
+    commit_with_note(
+        make_lines(&both_edits, 100),
+        "fix: unannotated edit of two lines",
+        "big.rs s_sess1::t_1 1-79,82-100\n---\n\
+         {\"schema_version\":\"authorship/3.0.0\",\"humans\":{},\"sessions\":{\"s_sess1\":{}}}",
+    );
+    // Commit 4: deletion-only edit on an AI-annotated file attributes 0 lines.
+    commit_with_note(
+        make_lines(&both_edits, 98),
+        "chore: delete last two lines",
+        "big.rs s_sess1::t_1 1-98\n---\n\
+         {\"schema_version\":\"authorship/3.0.0\",\"humans\":{},\"sessions\":{\"s_sess1\":{}}}",
+    );
+
+    let mut commits = walk_history(p, &WalkOptions::default()).expect("walk hunk-range repo");
+    commits.reverse();
+    let expected = [
+        (100, 0, 100, 0, 0), // added 100 AI lines
+        (2, 2, 0, 2, 0),     // 2 human-edited lines, 0 AI lines (old clamping credited 2 AI)
+        (2, 2, 0, 0, 2),     // 2 unannotated edited lines stay unknown, 0 AI lines
+        (0, 2, 0, 0, 0),     // deletion-only commit credits 0 lines
+    ];
+    assert_eq!(commits.len(), expected.len());
+    for (c, (added, deleted, ai, human, unknown)) in commits.iter().zip(expected) {
+        assert_eq!(c.attribution_source, AttributionSource::GitAi);
+        assert_eq!(c.files[0].lines_added, added);
+        assert_eq!(c.files[0].lines_deleted, deleted);
+        assert_eq!(c.ai_lines, ai);
+        assert_eq!(c.human_lines, human);
+        assert_eq!(c.unknown_lines, unknown);
+        assert_eq!(c.ai_lines + c.human_lines + c.unknown_lines, added);
+    }
+}
