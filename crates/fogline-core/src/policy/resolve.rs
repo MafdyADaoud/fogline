@@ -147,6 +147,9 @@ fn initial_provenance(preset: Preset, policy: &Policy) -> BTreeMap<String, Polic
         "notify.channel",
         "notify.digest",
         "notify.working_week",
+        "notify.quiet_hours.start_hour",
+        "notify.quiet_hours.end_hour",
+        "notify.quiet_hours.utc_offset_minutes",
         "data.retention_months",
         "data.store_snippets",
     ] {
@@ -455,6 +458,29 @@ fn apply_game_notify_data(
             source,
             provenance,
         );
+        if let Some(qh) = notify.quiet_hours {
+            set_opt(
+                &mut policy.notify.quiet_hours.start_hour,
+                qh.start_hour,
+                "notify.quiet_hours.start_hour",
+                source,
+                provenance,
+            );
+            set_opt(
+                &mut policy.notify.quiet_hours.end_hour,
+                qh.end_hour,
+                "notify.quiet_hours.end_hour",
+                source,
+                provenance,
+            );
+            set_opt(
+                &mut policy.notify.quiet_hours.utc_offset_minutes,
+                qh.utc_offset_minutes,
+                "notify.quiet_hours.utc_offset_minutes",
+                source,
+                provenance,
+            );
+        }
     }
 
     if let Some(data) = layer.data {

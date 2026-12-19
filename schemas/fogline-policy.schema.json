@@ -672,6 +672,17 @@
             }
           ]
         },
+        "quiet_hours": {
+          "description": "Partial quiet-hours overrides.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/QuietHoursLayer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "working_week": {
           "description": "Replace working week days.",
           "type": [
@@ -778,6 +789,42 @@
           ]
         }
       ]
+    },
+    "QuietHoursLayer": {
+      "description": "Partial quiet-hours configuration layer.",
+      "type": "object",
+      "properties": {
+        "end_hour": {
+          "description": "Override quiet-hours end hour (`0..=23`).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "maximum": 23.0,
+          "minimum": 0.0
+        },
+        "start_hour": {
+          "description": "Override quiet-hours start hour (`0..=23`).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "maximum": 23.0,
+          "minimum": 0.0
+        },
+        "utc_offset_minutes": {
+          "description": "Override fixed UTC offset in minutes (`-720..=840`).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int16",
+          "maximum": 840.0,
+          "minimum": -720.0
+        }
+      }
     },
     "ScoringLayer": {
       "description": "Partial scoring configuration layer.",
