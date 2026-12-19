@@ -21,6 +21,10 @@ pub enum McpError {
     #[error("auth error: {0}")]
     Auth(String),
 
+    /// MCP transport or lifecycle failure reported by `rmcp`.
+    #[error("transport error: {0}")]
+    Transport(String),
+
     /// Invalid server configuration or argument.
     #[error("config error: {0}")]
     Config(String),

@@ -1,24 +1,26 @@
 //! Mandatory privacy test suite for all 5 MCP v1 read tools over both stdio and OAuth HTTP
-//! (`P3-06`, `AGENTS.md` non-negotiable privacy rule).
+//! (`P3-06`, `AGENTS.md` non-negotiable privacy rule). Both transports use `2026-07-28`
+//! requests; the legacy session flow is covered in `stdio_and_http.rs`.
+
+mod common;
 
 use std::collections::BTreeSet;
-use std::io::Cursor;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use common::tools_call_2026;
 use fogline_core::policy::VisibilityLayer;
 use fogline_core::{PolicyLayer, PolicySource, Preset, VisibilityLevel, resolve_policy};
 use fogline_mcp::{
     DEFAULT_REQUIRED_SCOPE, HttpServerState, JwtAudience, McpServerState, OAuthClaims, OAuthConfig,
-    serve_http, serve_stdio, sign_hs256_jwt,
+    serve_http, sign_hs256_jwt,
 };
 use fogline_store::{
     ComprehensionScoreRecord, MemberConsent, MemberRecord, MemberRole, ModuleRecord,
     NewKnowledgeEntry, OrgEncryptionKey, RepoRecord, SqliteStore, ViewerContext,
 };
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 const SECRET: &str = "privacy-suite-oauth-hs256-secret-32b";
@@ -183,20 +185,12 @@ async fn call_stdio_tool(
     name: &str,
     arguments: Value,
 ) -> Value {
-    let req = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": { "name": name, "arguments": arguments }
-    });
-    let input = format!("{}\n", serde_json::to_string(&req).expect("enc"));
-    let mut output = Vec::new();
-    serve_stdio(state, viewer, Cursor::new(input.into_bytes()), &mut output).await.expect("stdio");
-    let resp: Value = serde_json::from_slice(&output).expect("json");
-    resp["result"]["structuredContent"].clone()
+    let responses = common::run_stdio(state, viewer, &[tools_call_2026(1, name, &arguments)]).await;
+    responses[&1]["result"]["structuredContent"].clone()
 }
 
 async fn call_http_tool(
+    client: &reqwest::Client,
     addr: std::net::SocketAddr,
     viewer: &ViewerContext,
     name: &str,
@@ -213,29 +207,18 @@ async fn call_http_tool(
         nbf: None,
     };
     let jwt = sign_hs256_jwt(&claims, SECRET).expect("jwt");
-    let body = serde_json::to_string(&json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        // Include spoofed identity fields to ensure the server ignores them.
-        "member_id": "tara",
-        "role": "admin",
-        "params": { "name": name, "arguments": arguments }
-    }))
-    .expect("body");
-    let raw = format!(
-        "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {jwt}\r\n\
-         Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-        body.len()
-    );
-    let mut stream = TcpStream::connect(addr).await.expect("connect");
-    stream.write_all(raw.as_bytes()).await.expect("write");
-    let mut resp_bytes = Vec::new();
-    stream.read_to_end(&mut resp_bytes).await.expect("read");
-    let resp_str = String::from_utf8_lossy(&resp_bytes);
-    let (_, resp_body) = resp_str.split_once("\r\n\r\n").expect("http");
-    let resp: Value = serde_json::from_str(resp_body).expect("json");
-    resp["result"]["structuredContent"].clone()
+    let mut body = tools_call_2026(1, name, &arguments);
+    // Include spoofed identity fields to ensure the server ignores them.
+    body["member_id"] = json!("tara");
+    body["role"] = json!("admin");
+    body["params"]["_meta"]["member_id"] = json!("tara");
+    let auth = format!("Bearer {jwt}");
+    let extra = common::headers_2026_tools_call(name);
+    let mut headers: Vec<(&str, &str)> = vec![("Authorization", auth.as_str())];
+    headers.extend(extra.iter().map(|(k, v)| (*k, v.as_str())));
+    let reply = common::post(client, &format!("http://{addr}/mcp"), &headers, &body).await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    reply.jsonrpc()["result"]["structuredContent"].clone()
 }
 
 fn assert_no_tara_leak(label: &str, payload: &Value) {
@@ -247,6 +230,7 @@ fn assert_no_tara_leak(label: &str, payload: &Value) {
 
 async fn invoke(
     state: &McpServerState,
+    client: &reqwest::Client,
     addr: std::net::SocketAddr,
     viewer: &ViewerContext,
     transport: &str,
@@ -256,12 +240,13 @@ async fn invoke(
     if transport == "stdio" {
         call_stdio_tool(state, viewer, name, args).await
     } else {
-        call_http_tool(addr, viewer, name, args).await
+        call_http_tool(client, addr, viewer, name, args).await
     }
 }
 
 async fn assert_viewer_privacy(
     state: &McpServerState,
+    client: &reqwest::Client,
     addr: std::net::SocketAddr,
     consent: VisibilityLevel,
     policy_vis: VisibilityLevel,
@@ -281,6 +266,7 @@ async fn assert_viewer_privacy(
         let tag = format!("{transport} consent={consent:?} policy={policy_vis:?} who={who:?}");
         let who_res = invoke(
             state,
+            client,
             addr,
             &viewer,
             transport,
@@ -288,11 +274,19 @@ async fn assert_viewer_privacy(
             json!({"path":"src/payments"}),
         )
         .await;
-        let brief_res =
-            invoke(state, addr, &viewer, transport, "module_brief", json!({"path":"src/payments"}))
-                .await;
+        let brief_res = invoke(
+            state,
+            client,
+            addr,
+            &viewer,
+            transport,
+            "module_brief",
+            json!({"path":"src/payments"}),
+        )
+        .await;
         let risk_res = invoke(
             state,
+            client,
             addr,
             &viewer,
             transport,
@@ -301,10 +295,17 @@ async fn assert_viewer_privacy(
         )
         .await;
         let learn_res =
-            invoke(state, addr, &viewer, transport, "my_learning_path", json!({})).await;
-        let search_res =
-            invoke(state, addr, &viewer, transport, "search_knowledge", json!({"query":"CANARY"}))
-                .await;
+            invoke(state, client, addr, &viewer, transport, "my_learning_path", json!({})).await;
+        let search_res = invoke(
+            state,
+            client,
+            addr,
+            &viewer,
+            transport,
+            "search_knowledge",
+            json!({"query":"CANARY"}),
+        )
+        .await;
 
         if expect_tara_visible {
             assert_eq!(who_res["experts"].as_array().expect("exp").len(), 1, "{tag}");
@@ -348,6 +349,7 @@ async fn assert_viewer_privacy(
 
 #[tokio::test]
 async fn all_five_tools_enforce_visibility_matrix_over_stdio_and_http() {
+    let client = reqwest::Client::new();
     for consent in LEVELS {
         for policy_vis in LEVELS {
             let state = setup_state(consent, policy_vis).await;
@@ -366,7 +368,7 @@ async fn all_five_tools_enforce_visibility_matrix_over_stdio_and_http() {
                 tokio::spawn(async move { serve_http(listener, http_state, rx).await });
 
             for who in EVERYONE {
-                assert_viewer_privacy(&state, addr, consent, policy_vis, who).await;
+                assert_viewer_privacy(&state, &client, addr, consent, policy_vis, who).await;
             }
 
             let _ = tx.send(());

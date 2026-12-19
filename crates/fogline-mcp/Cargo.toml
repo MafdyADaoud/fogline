@@ -14,18 +14,26 @@ categories.workspace = true
 
 [dependencies]
 base64 = "0.22"
+bytes = "1"
 fogline-core.workspace = true
 fogline-parse.workspace = true
 fogline-store.workspace = true
-hex = "0.4"
 hmac = "0.13"
-ring = "0.17"
+http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+rmcp = { version = "3.16", default-features = false, features = ["server", "transport-streamable-http-server"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
 thiserror.workspace = true
 tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "io-std", "sync", "time"] }
+tokio-util = "0.7"
 url = "2"
+
+[dev-dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
 
 [lints]
 workspace = true

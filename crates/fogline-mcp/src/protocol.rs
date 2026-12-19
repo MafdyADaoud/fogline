@@ -1,99 +1,18 @@
-//! MCP `2025-03-26` JSON-RPC 2.0 wire types and static tool/resource/prompt manifests.
+//! MCP protocol versions and the static tool, resource and prompt manifests.
+//!
+//! The JSON-RPC framing, lifecycle and version negotiation come from [`rmcp`]; this module only
+//! holds Fogline's own manifests so that `tools.rs` stays transport-independent.
 
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-/// Supported Model Context Protocol revision.
-pub const PROTOCOL_VERSION: &str = "2025-03-26";
+/// Newest Model Context Protocol revision this server speaks (`2026-07-28`, no `initialize`
+/// handshake; each request carries its version in `_meta`).
+pub const PROTOCOL_VERSION: &str = "2026-07-28";
 
-/// JSON-RPC 2.0 parse error code.
-pub const ERR_PARSE: i64 = -32700;
-/// JSON-RPC 2.0 invalid request code.
-pub const ERR_INVALID_REQUEST: i64 = -32600;
-/// JSON-RPC 2.0 method not found code.
-pub const ERR_METHOD_NOT_FOUND: i64 = -32601;
-/// JSON-RPC 2.0 invalid params code.
-pub const ERR_INVALID_PARAMS: i64 = -32602;
-/// JSON-RPC 2.0 internal error code.
-pub const ERR_INTERNAL: i64 = -32603;
-
-/// Incoming JSON-RPC 2.0 request or notification.
-#[derive(Debug, Clone, Deserialize)]
-pub struct JsonRpcRequest {
-    /// Must equal `"2.0"`.
-    pub jsonrpc: String,
-    /// Present for requests, omitted for notifications.
-    #[serde(default)]
-    pub id: Option<Value>,
-    /// Method name (for example `"initialize"`, `"tools/list"`, `"tools/call"`).
-    pub method: String,
-    /// Optional structured parameters.
-    #[serde(default)]
-    pub params: Option<Value>,
-}
-
-/// Outgoing JSON-RPC 2.0 error object.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct JsonRpcError {
-    /// Numeric error code.
-    pub code: i64,
-    /// Concise error message.
-    pub message: String,
-    /// Optional structured error details.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<Value>,
-}
-
-/// Outgoing JSON-RPC 2.0 response envelope.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct JsonRpcResponse {
-    /// Always `"2.0"`.
-    pub jsonrpc: String,
-    /// Echoed request ID (`Value::Null` when request parsing failed).
-    pub id: Value,
-    /// Success payload (mutually exclusive with `error`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub result: Option<Value>,
-    /// Error payload (mutually exclusive with `result`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<JsonRpcError>,
-}
-
-impl JsonRpcResponse {
-    /// Construct a success JSON-RPC response.
-    #[must_use]
-    pub fn ok(id: Value, result: Value) -> Self {
-        Self { jsonrpc: "2.0".to_string(), id, result: Some(result), error: None }
-    }
-
-    /// Construct an error JSON-RPC response.
-    #[must_use]
-    pub fn err(id: Value, code: i64, message: impl Into<String>) -> Self {
-        Self {
-            jsonrpc: "2.0".to_string(),
-            id,
-            result: None,
-            error: Some(JsonRpcError { code, message: message.into(), data: None }),
-        }
-    }
-}
-
-/// Server metadata and capabilities returned by `initialize`.
-#[must_use]
-pub fn initialize_result() -> Value {
-    json!({
-        "protocolVersion": PROTOCOL_VERSION,
-        "capabilities": {
-            "tools": { "listChanged": false },
-            "resources": { "subscribe": false, "listChanged": false },
-            "prompts": { "listChanged": false },
-        },
-        "serverInfo": {
-            "name": "fogline-mcp",
-            "version": env!("CARGO_PKG_VERSION"),
-        },
-    })
-}
+/// Newest revision that still uses the `initialize` handshake (`2025-11-25`). Clients that
+/// initialize with an older revision this server supports get that revision back; anything else
+/// is answered with this one.
+pub const INITIALIZE_PROTOCOL_VERSION: &str = "2025-11-25";
 
 /// Static MCP `tools/list` manifest for v1 read-only tools.
 #[must_use]
@@ -238,4 +157,17 @@ pub fn tool_error_result(message: impl Into<String>) -> Value {
         "content": [{ "type": "text", "text": message.into() }],
         "isError": true,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use rmcp::model::ProtocolVersion;
+
+    use super::{INITIALIZE_PROTOCOL_VERSION, PROTOCOL_VERSION};
+
+    #[test]
+    fn advertised_versions_match_rmcp() {
+        assert_eq!(PROTOCOL_VERSION, ProtocolVersion::LATEST.as_str());
+        assert_eq!(INITIALIZE_PROTOCOL_VERSION, ProtocolVersion::LATEST_WITH_INITIALIZE.as_str());
+    }
 }
