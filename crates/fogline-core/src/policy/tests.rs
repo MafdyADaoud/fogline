@@ -442,6 +442,7 @@ fn unsupported_version_and_full_layer_serde_round_trip() {
                 Weekday::Sat,
             ]),
             working_week_add: None,
+            quiet_hours: None,
         }),
         data: Some(DataLayer { retention_months: Some(12), store_snippets: Some(false) }),
     };
@@ -704,4 +705,124 @@ fn briefing_policy_presets_cascade_and_backwards_compat() {
     json.as_object_mut().expect("object").remove("briefing");
     let decoded: Policy = serde_json::from_value(json).expect("decode without briefing");
     assert_eq!(decoded.briefing, super::BriefingPolicy::default());
+}
+
+#[test]
+fn quiet_hours_defaults_cascade_and_backwards_compat() {
+    for preset in [Preset::Startup, Preset::Balanced, Preset::Regulated] {
+        let qh = Policy::from_preset(preset).notify.quiet_hours;
+        assert_eq!(
+            qh,
+            super::QuietHoursPolicy { start_hour: 18, end_hour: 9, utc_offset_minutes: 0 }
+        );
+    }
+
+    let layers = vec![
+        (
+            PolicySource::Org,
+            PolicyLayer {
+                notify: Some(NotifyLayer {
+                    quiet_hours: Some(super::QuietHoursLayer {
+                        start_hour: Some(20),
+                        end_hour: Some(8),
+                        utc_offset_minutes: Some(120),
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ),
+        (
+            PolicySource::Team,
+            PolicyLayer {
+                notify: Some(NotifyLayer {
+                    quiet_hours: Some(super::QuietHoursLayer {
+                        end_hour: Some(7),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ),
+    ];
+    let resolved = resolve_policy(Preset::Balanced, &layers, None).expect("resolve quiet hours");
+    assert_eq!(
+        resolved.policy.notify.quiet_hours,
+        super::QuietHoursPolicy { start_hour: 20, end_hour: 7, utc_offset_minutes: 120 }
+    );
+    assert_eq!(resolved.source_of("notify.quiet_hours.start_hour"), Some(&PolicySource::Org));
+    assert_eq!(resolved.source_of("notify.quiet_hours.end_hour"), Some(&PolicySource::Team));
+    assert_eq!(
+        resolved.source_of("notify.quiet_hours.utc_offset_minutes"),
+        Some(&PolicySource::Org)
+    );
+
+    let mut json = serde_json::to_value(Policy::from_preset(Preset::Balanced)).expect("to json");
+    json.get_mut("notify")
+        .expect("notify")
+        .as_object_mut()
+        .expect("notify object")
+        .remove("quiet_hours");
+    let decoded: Policy = serde_json::from_value(json).expect("decode without quiet_hours");
+    assert_eq!(decoded.notify.quiet_hours, super::QuietHoursPolicy::default());
+}
+
+#[test]
+fn quiet_hours_range_validation() {
+    for (start_hour, end_hour, utc_offset_minutes) in [(0, 23, -720), (23, 0, 840)] {
+        let resolved = resolve_policy(
+            Preset::Balanced,
+            &[(
+                PolicySource::Repo,
+                PolicyLayer {
+                    notify: Some(NotifyLayer {
+                        quiet_hours: Some(super::QuietHoursLayer {
+                            start_hour: Some(start_hour),
+                            end_hour: Some(end_hour),
+                            utc_offset_minutes: Some(utc_offset_minutes),
+                        }),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            )],
+            None,
+        )
+        .expect("boundary quiet hours should be valid");
+        assert_eq!(resolved.policy.notify.quiet_hours.utc_offset_minutes, utc_offset_minutes);
+    }
+
+    for (key, qh) in [
+        (
+            "notify.quiet_hours.start_hour",
+            super::QuietHoursLayer { start_hour: Some(24), ..Default::default() },
+        ),
+        (
+            "notify.quiet_hours.end_hour",
+            super::QuietHoursLayer { end_hour: Some(24), ..Default::default() },
+        ),
+        (
+            "notify.quiet_hours.utc_offset_minutes",
+            super::QuietHoursLayer { utc_offset_minutes: Some(-721), ..Default::default() },
+        ),
+        (
+            "notify.quiet_hours.utc_offset_minutes",
+            super::QuietHoursLayer { utc_offset_minutes: Some(841), ..Default::default() },
+        ),
+    ] {
+        let err = resolve_policy(
+            Preset::Balanced,
+            &[(
+                PolicySource::Repo,
+                PolicyLayer {
+                    notify: Some(NotifyLayer { quiet_hours: Some(qh), ..Default::default() }),
+                    ..Default::default()
+                },
+            )],
+            None,
+        )
+        .expect_err("out-of-range quiet hours must be rejected");
+        assert!(matches!(err, PolicyError::OutOfRange { key: ref k, .. } if k == key), "{err:?}");
+    }
 }

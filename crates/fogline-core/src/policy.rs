@@ -22,8 +22,9 @@ pub use types::{
     CriticalityWeightsLayer, DataLayer, DataPolicy, DeploymentMode, DigestCadence, GameLayer,
     GameMode, GamePolicy, GateCondition, GateMode, GateRule, LeaderboardMode, LlmLayer, LlmPolicy,
     LlmProvider, NotifyChannel, NotifyLayer, NotifyPolicy, Platform, Policy, PolicyLayer, Preset,
-    QuestionType, ScoringConfig, ScoringLayer, SelfCheckLayer, SelfCheckPolicy, StreakLayer,
-    StreakPolicy, VisibilityLayer, VisibilityLevel, VisibilityPolicy, Weekday,
+    QuestionType, QuietHoursLayer, QuietHoursPolicy, ScoringConfig, ScoringLayer, SelfCheckLayer,
+    SelfCheckPolicy, StreakLayer, StreakPolicy, VisibilityLayer, VisibilityLevel, VisibilityPolicy,
+    Weekday,
 };
 
 /// The core scoring constants a team can tune (see `.fogline.yml`).

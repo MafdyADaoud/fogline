@@ -265,7 +265,7 @@ fn help_lists_only_commands_that_work() {
     let out = Command::new(fogline_bin()).arg("--help").output().expect("run fogline --help");
     assert!(out.status.success());
     let help = String::from_utf8_lossy(&out.stdout);
-    for shown in ["scan", "map", "brief", "check", "gate", "policy", "demo"] {
+    for shown in ["scan", "map", "brief", "check", "gate", "digest", "policy", "demo"] {
         assert!(help.contains(&format!("  {shown} ")), "`{shown}` missing from help: {help}");
     }
     for hidden in ["mcp", "hook"] {

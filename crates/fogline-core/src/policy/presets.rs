@@ -6,7 +6,8 @@ use super::types::{
     Answerer, BriefingPolicy, BypassPolicy, CriticalityWeights, DataPolicy, DeploymentMode,
     DigestCadence, GameMode, GamePolicy, GateCondition, GateMode, GateRule, LeaderboardMode,
     LlmPolicy, LlmProvider, NotifyChannel, NotifyPolicy, Platform, Policy, Preset, QuestionType,
-    ScoringConfig, SelfCheckPolicy, StreakPolicy, VisibilityLevel, VisibilityPolicy, Weekday,
+    QuietHoursPolicy, ScoringConfig, SelfCheckPolicy, StreakPolicy, VisibilityLevel,
+    VisibilityPolicy, Weekday,
 };
 use crate::SignalKind;
 
@@ -88,6 +89,7 @@ impl Policy {
                 channel: Some(NotifyChannel::Slack),
                 digest: DigestCadence::Weekly,
                 working_week: standard_working_week(),
+                quiet_hours: QuietHoursPolicy::default(),
             },
             data: DataPolicy { retention_months: 12, store_snippets: false },
         };

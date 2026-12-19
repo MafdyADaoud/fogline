@@ -23,6 +23,10 @@ const POSITIVE: &str = "a finite number greater than 0";
 const NON_NEGATIVE: &str = "a finite number of 0 or more";
 /// Range for counts that must not be zero.
 const AT_LEAST_ONE: &str = "at least 1";
+/// Range for quiet-hours clock hours.
+const HOUR_OF_DAY: &str = "between 0 and 23";
+/// Range for fixed UTC offsets in minutes (UTC-12:00 through UTC+14:00).
+const UTC_OFFSET_MINUTES: &str = "between -720 and 840";
 
 fn out_of_range(
     key: &str,
@@ -116,6 +120,31 @@ pub(super) fn check_ranges(
             "selfcheck.questions",
             policy.selfcheck.questions.to_string(),
             AT_LEAST_ONE,
+            provenance,
+        ));
+    }
+    let qh = policy.notify.quiet_hours;
+    if qh.start_hour > 23 {
+        return Err(out_of_range(
+            "notify.quiet_hours.start_hour",
+            qh.start_hour.to_string(),
+            HOUR_OF_DAY,
+            provenance,
+        ));
+    }
+    if qh.end_hour > 23 {
+        return Err(out_of_range(
+            "notify.quiet_hours.end_hour",
+            qh.end_hour.to_string(),
+            HOUR_OF_DAY,
+            provenance,
+        ));
+    }
+    if !(-720..=840).contains(&qh.utc_offset_minutes) {
+        return Err(out_of_range(
+            "notify.quiet_hours.utc_offset_minutes",
+            qh.utc_offset_minutes.to_string(),
+            UTC_OFFSET_MINUTES,
             provenance,
         ));
     }

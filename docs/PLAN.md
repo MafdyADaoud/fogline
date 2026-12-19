@@ -431,7 +431,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
   - Every bypass written to `audit_log`; gate decisions match `fogline policy simulate`
 - [ ] **P2-06** SaaS backbone: Postgres store, Axum API skeleton, worker on a Postgres queue
   - Webhook to briefing posted in under 60 seconds at p95
-- [ ] **P2-07** Weekly Slack digest
+- [x] **P2-07** Weekly Slack digest
   - Team-level only; respects quiet hours and working week
 - [ ] **P2-08** XP and a private profile page
   - Shows the member's own XP, level, modules above θ; no other member's data
