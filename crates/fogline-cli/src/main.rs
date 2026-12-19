@@ -6,6 +6,7 @@ mod gate;
 mod glob;
 mod llm_env;
 mod map;
+mod mcp_cmd;
 mod policy_cmd;
 mod scan;
 mod selfcheck;
@@ -183,13 +184,8 @@ enum Command {
         #[command(subcommand)]
         action: PolicyAction,
     },
-    /// Start the MCP server so AI agents can ask who understands what (planned, P3-06).
-    #[command(hide = true)]
-    Mcp {
-        /// Serve over Streamable HTTP instead of stdio.
-        #[arg(long)]
-        http: bool,
-    },
+    /// Start the MCP server so AI agents can ask who understands what.
+    Mcp(mcp_cmd::McpCliArgs),
     /// Install or run AI-agent hooks: claude-code, cursor, copilot, codex (planned, P4-01).
     #[command(hide = true)]
     Hook {
@@ -323,7 +319,7 @@ fn main() -> ExitCode {
                 force,
             }))
         }
-        Command::Mcp { .. } => coming("fogline mcp", "P3-06"),
+        Command::Mcp(args) => exit_from(mcp_cmd::run_mcp_command(&args)),
         Command::Hook { .. } => coming("fogline hook", "P4-01"),
     }
 }

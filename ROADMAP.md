@@ -78,7 +78,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
   - A member sees exactly who can see what about them; consent changes take effect within one minute
 - [ ] **P3-05** GitLab and Azure DevOps adapters (cloud and server)
   - Full parity tests against the GitHub adapter's suite
-- [ ] **P3-06** MCP server v1 (read tools): `who_understands`, `module_brief`, `coverage_risk`, `my_learning_path`, `search_knowledge`
+- [x] **P3-06** MCP server v1 (read tools): `who_understands`, `module_brief`, `coverage_risk`, `my_learning_path`, `search_knowledge`
   - Works over stdio with Claude Code and over Streamable HTTP with OAuth; visibility rules enforced
 - [ ] **P3-07** Quests and badges engine v1 with the starter set
   - Reversing a signal reverses its XP and any badge it unlocked

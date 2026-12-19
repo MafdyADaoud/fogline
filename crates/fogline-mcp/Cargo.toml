@@ -1,6 +1,7 @@
 [package]
 name = "fogline-mcp"
 description = "Model Context Protocol server: lets AI agents ask who understands what, before they change it."
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,10 +11,20 @@ repository.workspace = true
 homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
-publish = false
 
 [dependencies]
+base64 = "0.22"
 fogline-core.workspace = true
+fogline-parse.workspace = true
+fogline-store.workspace = true
+hex = "0.4"
+hmac = "0.13"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+thiserror.workspace = true
+tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "io-std", "sync", "time"] }
+url = "2"
 
 [lints]
 workspace = true

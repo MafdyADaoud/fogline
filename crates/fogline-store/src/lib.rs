@@ -5,6 +5,7 @@
 
 mod crypto;
 mod error;
+mod knowledge_ops;
 mod models;
 mod selfcheck_ops;
 mod sqlite;
@@ -14,9 +15,10 @@ pub use fogline_core as core;
 pub use crypto::{OrgEncryptionKey, decrypt_at_rest, encrypt_at_rest};
 pub use error::StoreError;
 pub use models::{
-    AuditLogRecord, CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord,
-    MemberRole, ModuleRecord, NewSelfCheck, PrivateSelfCheckResult, RepoRecord, ScoreScope,
-    SelfCheckPromptRecord, SelfCheckPublicStatus, SelfCheckStatus, SelfCheckSubmission,
-    SignalRecord, ViewerContext, VisibleScore,
+    AuditLogRecord, CommitRecord, ComprehensionScoreRecord, KnowledgeRecord, MemberConsent,
+    MemberRecord, MemberRole, ModuleAggregateStats, ModuleRecord, NewKnowledgeEntry, NewSelfCheck,
+    PrivateSelfCheckResult, RepoRecord, ScoreScope, SelfCheckPromptRecord, SelfCheckPublicStatus,
+    SelfCheckStatus, SelfCheckSubmission, SignalRecord, ViewerContext, VisibleKnowledgeEntry,
+    VisibleScore,
 };
 pub use sqlite::{ScanWriter, SqliteStore};

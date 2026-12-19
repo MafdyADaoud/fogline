@@ -378,7 +378,7 @@ impl SqliteStore {
     }
 
     /// Count rows in a core table (`repos`, `members`, `modules`, `commits`, `signals`,
-    /// `comprehension_scores`, `self_checks`, `audit_log`).
+    /// `comprehension_scores`, `self_checks`, `knowledge`, `audit_log`).
     ///
     /// # Errors
     ///
@@ -392,6 +392,7 @@ impl SqliteStore {
             "signals" => "SELECT COUNT(*) AS cnt FROM signals",
             "comprehension_scores" => "SELECT COUNT(*) AS cnt FROM comprehension_scores",
             "self_checks" => "SELECT COUNT(*) AS cnt FROM self_checks",
+            "knowledge" => "SELECT COUNT(*) AS cnt FROM knowledge",
             "audit_log" => "SELECT COUNT(*) AS cnt FROM audit_log",
             other => {
                 return Err(StoreError::InvalidValue { field: "table", value: other.to_string() });
