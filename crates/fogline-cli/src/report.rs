@@ -413,8 +413,10 @@ fn is_plain_number(value: &str) -> bool {
 /// Neutralize spreadsheet formula injection and encode one RFC 4180 CSV field.
 #[must_use]
 pub fn csv_escape_field(value: &str) -> String {
-    let needs_formula_guard =
-        value.starts_with(['=', '+', '-', '@', '\t', '\r']) && !is_plain_number(value);
+    let trimmed_start = value.trim_start_matches([' ', '\t', '\r', '\n']);
+    let needs_formula_guard = (trimmed_start.starts_with(['=', '+', '-', '@'])
+        || value.starts_with(['\t', '\r']))
+        && !is_plain_number(value);
     let guarded = if needs_formula_guard { format!("'{value}") } else { value.to_string() };
     if guarded.contains([',', '"', '\r', '\n']) {
         let escaped = guarded.replace('"', "\"\"");
@@ -692,8 +694,18 @@ fn wrap_chars(text: &str, max_chars: usize) -> Vec<String> {
             current.push(' ');
             current.push_str(word);
         } else {
-            lines.push(current);
-            current = fit_chars(word, max_chars);
+            lines.push(std::mem::take(&mut current));
+            if word.chars().count() > max_chars {
+                let mut rest = word;
+                while !rest.is_empty() {
+                    let take = rest.chars().take(max_chars).collect::<String>();
+                    let byte_len = take.len();
+                    lines.push(take);
+                    rest = &rest[byte_len..];
+                }
+            } else {
+                current.push_str(word);
+            }
         }
     }
     if !current.is_empty() {
@@ -1169,7 +1181,7 @@ mod tests {
 
     use super::{
         csv_escape_field, format_unix_utc, parse_period_bound, render_csv, render_pdf,
-        resolve_period,
+        resolve_period, wrap_chars,
     };
 
     fn sample_report(module_count: usize, audit_count: usize) -> ComplianceReportData {
@@ -1313,6 +1325,10 @@ mod tests {
             csv_escape_field("=HYPERLINK(\"http://evil\")"),
             "\"'=HYPERLINK(\"\"http://evil\"\")\""
         );
+        assert_eq!(
+            csv_escape_field(" =HYPERLINK(\"http://evil\")"),
+            "\"' =HYPERLINK(\"\"http://evil\"\")\""
+        );
         assert_eq!(csv_escape_field("+cmd|' /C calc'!A0"), "'+cmd|' /C calc'!A0");
         assert_eq!(csv_escape_field("@SUM(1+1)"), "'@SUM(1+1)");
         assert_eq!(csv_escape_field("-1+1"), "'-1+1");
@@ -1348,6 +1364,12 @@ mod tests {
         assert!(text.contains("Privacy Attestation"));
         assert!(text.contains("services/module-059"));
         assert!(text.contains("actor:000000000007"));
+    }
+
+    #[test]
+    fn wrap_chars_splits_long_words_after_existing_line_without_truncating() {
+        let lines = wrap_chars("ok ABCDEFGHIJKLMNOP", 6);
+        assert_eq!(lines, vec!["ok", "ABCDEF", "GHIJKL", "MNOP"]);
     }
 
     #[test]

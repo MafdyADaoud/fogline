@@ -274,7 +274,16 @@ fn audit_target_matches_repo(
         }
         return false;
     }
-    matches_prefix_boundary(target, repo_name)
+    if matches_prefix_boundary(target, repo_name) {
+        return true;
+    }
+    // Without an explicit `--repo owner/name` prefix, also match `<owner>/<repo_name>#<pr>`
+    // (or `:<suffix>`) emitted by `fogline gate`.
+    target.rsplit_once('/').is_some_and(|(owner_part, tail)| {
+        !owner_part.is_empty()
+            && !owner_part.contains(['#', ':'])
+            && matches_prefix_boundary(tail, repo_name)
+    })
 }
 
 fn looks_like_email(token: &str) -> bool {
@@ -669,7 +678,7 @@ mod tests {
     };
     use crate::sqlite::SqliteStore;
 
-    use super::pseudonymize_actor;
+    use super::{audit_target_matches_repo, pseudonymize_actor};
 
     async fn seed_repo(store: &SqliteStore, id: &str, root: &str, name: &str) {
         store
@@ -1008,6 +1017,23 @@ mod tests {
         ] {
             assert!(!lower.contains(needle), "report leaked `{needle}`: {json}");
         }
+    }
+
+    #[test]
+    fn audit_target_matching_handles_default_and_explicit_repo_prefixes() {
+        // Without an explicit `--repo owner/name`, `<owner>/<repo_name>#<pr>` matches so
+        // `fogline gate` bypass entries are not silently dropped.
+        assert!(audit_target_matches_repo("acme/api#42", "repo:api:1", "api", None));
+        assert!(audit_target_matches_repo("acme/sub/api:check", "repo:api:1", "api", None));
+        assert!(audit_target_matches_repo("api#44", "repo:api:1", "api", None));
+        assert!(!audit_target_matches_repo("acme/api-v2#42", "repo:api:1", "api", None));
+        assert!(!audit_target_matches_repo("acme/other#42", "repo:api:1", "api", None));
+        assert!(!audit_target_matches_repo("acme#foo/api#42", "repo:api:1", "api", None));
+
+        // With an explicit `--repo acme/api`, other owners sharing the same repo name are excluded.
+        assert!(audit_target_matches_repo("acme/api#42", "repo:api:1", "api", Some("acme/api")));
+        assert!(!audit_target_matches_repo("other/api#99", "repo:api:1", "api", Some("acme/api")));
+        assert!(audit_target_matches_repo("api#44", "repo:api:1", "api", Some("acme/api")));
     }
 
     #[tokio::test]
