@@ -1,0 +1,62 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "fogline.fullname" . }}-policy
+  labels:
+    {{- include "fogline.labels" . | nindent 4 }}
+data:
+  .fogline.yml: |
+    version: {{ .Values.policy.version }}
+    preset: {{ .Values.policy.preset }}
+    platform: {{ .Values.policy.platform }}
+    mode: {{ .Values.policy.mode }}
+
+    llm:
+      provider: {{ .Values.llm.provider }}
+      key_env: {{ .Values.secrets.llmKeySecretKey }}
+      {{- with .Values.llm.models }}
+      models:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      monthly_budget_usd: {{ .Values.llm.monthlyBudgetUsd }}
+
+    visibility:
+      individual: {{ .Values.policy.visibility.individual }}
+      require_consent: {{ .Values.policy.visibility.require_consent }}
+
+    briefing:
+      enabled: {{ .Values.policy.briefing.enabled }}
+      min_changed_lines: {{ .Values.policy.briefing.min_changed_lines }}
+
+    selfcheck:
+      questions: {{ .Values.policy.selfcheck.questions }}
+      types:
+        {{- toYaml .Values.policy.selfcheck.types | nindent 8 }}
+      answerer: {{ .Values.policy.selfcheck.answerer }}
+      language: {{ .Values.policy.selfcheck.language }}
+
+    scoring:
+      half_life_days: {{ .Values.policy.scoring.half_life_days }}
+      expert_threshold: {{ .Values.policy.scoring.expert_threshold }}
+      min_experts: {{ .Values.policy.scoring.min_experts }}
+      {{- if .Values.policy.scoring.critical_paths_add }}
+      critical_paths_add:
+        {{- toYaml .Values.policy.scoring.critical_paths_add | nindent 8 }}
+      {{- end }}
+
+    game:
+      mode: {{ .Values.policy.game.mode }}
+      leaderboards: {{ .Values.policy.game.leaderboards }}
+      season_weeks: {{ .Values.policy.game.season_weeks }}
+      streaks:
+        respect_working_week: {{ .Values.policy.game.streaks.respect_working_week }}
+        grace_days: {{ .Values.policy.game.streaks.grace_days }}
+
+    notify:
+      digest: {{ .Values.policy.notify.digest }}
+      working_week:
+        {{- toYaml .Values.policy.notify.working_week | nindent 8 }}
+
+    data:
+      retention_months: {{ .Values.policy.data.retention_months }}
+      store_snippets: {{ .Values.policy.data.store_snippets }}

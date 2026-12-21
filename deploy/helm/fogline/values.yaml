@@ -1,0 +1,204 @@
+# Default values for Fogline (self-hosted MCP server).
+# Privacy defaults (visibility.individual: private, data.store_snippets: false)
+# are non-negotiable defaults and must not be weakened without explicit review.
+
+replicaCount: 1
+
+image:
+  repository: ghcr.io/mafdyadaoud/fogline
+  pullPolicy: IfNotPresent
+  # Defaults to Chart appVersion when empty.
+  tag: ""
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  automount: false
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+service:
+  type: ClusterIP
+  port: 8787
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: fogline.internal
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 1000m
+    memory: 512Mi
+
+persistence:
+  enabled: true
+  existingClaim: ""
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 5Gi
+  annotations: {}
+
+# Workspace path inside the container containing scanned repository metadata (optional).
+workspacePath: /workspace
+
+# Air-gapped mode enforces FOGLINE_AIRGAPPED=1 in the fogline binary,
+# blocking all non-local LLM endpoints before any network connection.
+airGapped:
+  enabled: false
+
+# MCP Streamable HTTP OAuth configuration (required for `fogline mcp --http`).
+oauth:
+  issuer: "https://auth.example.internal"
+  audience: "fogline-mcp"
+
+# Secret management. Prefer `existingSecret` in production (Vault / External Secrets / Sealed Secrets).
+secrets:
+  create: true
+  existingSecret: ""
+  # Keys read from the Secret (whether created by this chart or pre-existing).
+  mcpOauthSecretKey: "FOGLINE_MCP_OAUTH_SECRET"
+  knowledgeSecretKey: "FOGLINE_KNOWLEDGE_SECRET"
+  llmKeySecretKey: "FOGLINE_LLM_KEY"
+  # Inline values only used when `secrets.create` is true and `existingSecret` is empty.
+  mcpOauthSecret: ""
+  knowledgeSecret: ""
+  llmApiKey: ""
+
+# LLM runtime configuration.
+llm:
+  # Supported: anthropic | openai | azure_openai | bedrock | gemini | ollama
+  provider: ollama
+  # Optional explicit base URL override passed via FOGLINE_LLM_BASE_URL.
+  # Leave empty to use provider defaults (http://localhost:11434/v1 for ollama).
+  baseUrl: ""
+  models:
+    triage: "qwen2.5-coder:7b"
+    questions: "qwen2.5-coder:14b"
+    judge: "qwen2.5-coder:14b"
+  monthlyBudgetUsd: 0
+
+# Optional local Ollama sidecar container sharing the pod network namespace (127.0.0.1:11434).
+# Set enabled: false when connecting to an external/cluster Ollama or vLLM Service via llm.baseUrl.
+ollama:
+  enabled: false
+  image:
+    repository: ollama/ollama
+    tag: "0.5.7"
+    pullPolicy: IfNotPresent
+  port: 11434
+  persistence:
+    enabled: true
+    size: 20Gi
+    storageClass: ""
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+  resources:
+    requests:
+      cpu: 1000m
+      memory: 4Gi
+    limits:
+      cpu: 4000m
+      memory: 8Gi
+  env: []
+
+# Resolved `.fogline.yml` ConfigMap defaults.
+# Do NOT weaken visibility.individual or enable data.store_snippets without maintainer review.
+policy:
+  version: 1
+  preset: balanced
+  platform: github
+  mode: self_hosted
+  visibility:
+    individual: private
+    require_consent: true
+  briefing:
+    enabled: true
+    min_changed_lines: 50
+  selfcheck:
+    questions: 3
+    types:
+      - explain
+      - predict_output
+      - spot_the_bug
+    answerer: author
+    language: en
+  scoring:
+    half_life_days: 90
+    expert_threshold: 0.6
+    min_experts: 2
+    critical_paths_add: []
+  game:
+    mode: cooperative
+    leaderboards: team_only
+    season_weeks: 12
+    streaks:
+      respect_working_week: true
+      grace_days: 2
+  notify:
+    digest: weekly
+    working_week:
+      - mon
+      - tue
+      - wed
+      - thu
+      - fri
+  data:
+    retention_months: 12
+    store_snippets: false
+
+# NetworkPolicy denies unintended egress and restricts ingress to port 8787.
+networkPolicy:
+  enabled: true
+  # When true, denies all public internet egress. Only DNS and explicitly listed
+  # cluster-internal LLM/extra egress rules are permitted.
+  airGapped: false
+  allowDns: true
+  dnsNamespaceSelector:
+    kubernetes.io/metadata.name: kube-system
+  # Optional ingress source selectors; empty list allows same-cluster pods.
+  ingressFrom: []
+  # Additional cluster-internal egress targets (e.g. an Ollama/vLLM Service in another namespace).
+  llmEgress: []
+  extraEgress: []
+
+extraEnv: []
+extraArgs: []
+nodeSelector: {}
+tolerations: []
+affinity: {}

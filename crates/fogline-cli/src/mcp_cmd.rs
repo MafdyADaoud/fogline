@@ -79,15 +79,25 @@ pub fn run_mcp_command(args: &McpCliArgs) -> Result<()> {
             Some(repo) => repo.id,
             None => repo_id,
         };
-        let llm = env::var(&resolved.policy.llm.key_env).ok().filter(|s| !s.trim().is_empty()).map(
-            |_| {
-                Arc::new(crate::llm_env::LazyEnvProvider::from_policy(
-                    resolved.policy.llm.provider,
-                    &resolved.policy.llm.key_env,
-                    None,
-                )) as Arc<dyn fogline_llm::LlmProvider>
-            },
-        );
+        let has_api_key =
+            env::var(&resolved.policy.llm.key_env).is_ok_and(|s| !s.trim().is_empty());
+        let airgapped = crate::llm_env::is_airgapped();
+        let base_override = crate::llm_env::llm_base_url_env();
+        let is_ollama = resolved.policy.llm.provider == fogline_core::policy::LlmProvider::Ollama;
+        let enable_llm = has_api_key || is_ollama || (airgapped && base_override.is_some());
+        if airgapped && (is_ollama || base_override.is_some()) {
+            crate::llm_env::validate_provider_base_url(
+                resolved.policy.llm.provider,
+                base_override.as_deref(),
+            )?;
+        }
+        let llm = enable_llm.then(|| {
+            Arc::new(crate::llm_env::LazyEnvProvider::from_policy(
+                resolved.policy.llm.provider,
+                &resolved.policy.llm.key_env,
+                base_override.as_deref(),
+            )) as Arc<dyn fogline_llm::LlmProvider>
+        });
         let state = McpServerState {
             store: store.clone(),
             repo_id: stored_repo_id,

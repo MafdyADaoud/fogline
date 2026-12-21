@@ -1,0 +1,71 @@
+# Air-gapped Docker Compose stack for Fogline + local Ollama.
+# Both services run exclusively on an `internal: true` bridge network with zero outbound internet egress.
+#
+# Usage:
+#   export FOGLINE_MCP_OAUTH_SECRET="$(openssl rand -hex 32)"
+#   export FOGLINE_KNOWLEDGE_SECRET="$(openssl rand -hex 32)"
+#   docker compose -f deploy/docker/docker-compose.airgapped.yml up -d
+#
+# Pre-load images and Ollama models offline before running on an air-gapped host.
+# See docs/SELF_HOSTED.md for full instructions.
+
+services:
+  fogline:
+    image: ${FOGLINE_IMAGE:-fogline:0.1.0}
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    command:
+      - mcp
+      - --http
+      - --bind
+      - "0.0.0.0:8787"
+      - --db
+      - /data/fogline.db
+      - --policy
+      - /etc/fogline/.fogline.yml
+      - --oauth-issuer
+      - ${FOGLINE_OAUTH_ISSUER:-https://auth.internal}
+      - --oauth-audience
+      - ${FOGLINE_OAUTH_AUDIENCE:-fogline-mcp}
+      - /workspace
+    environment:
+      FOGLINE_AIRGAPPED: "1"
+      FOGLINE_LLM_BASE_URL: "http://ollama:11434/v1"
+      FOGLINE_MCP_OAUTH_SECRET: ${FOGLINE_MCP_OAUTH_SECRET:?Set FOGLINE_MCP_OAUTH_SECRET}
+      FOGLINE_KNOWLEDGE_SECRET: ${FOGLINE_KNOWLEDGE_SECRET:?Set FOGLINE_KNOWLEDGE_SECRET}
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
+    volumes:
+      - fogline-data:/data
+      - ${FOGLINE_POLICY_FILE:-../../.fogline.yml}:/etc/fogline/.fogline.yml:ro
+      - ${FOGLINE_WORKSPACE_DIR:-../..}:/workspace:ro
+    depends_on:
+      - ollama
+    networks:
+      - fogline-airgapped
+    restart: unless-stopped
+
+  ollama:
+    image: ${OLLAMA_IMAGE:-ollama/ollama:0.5.7}
+    environment:
+      OLLAMA_HOST: "0.0.0.0:11434"
+    volumes:
+      - ollama-models:/root/.ollama
+    networks:
+      - fogline-airgapped
+    restart: unless-stopped
+
+networks:
+  fogline-airgapped:
+    driver: bridge
+    internal: true
+
+volumes:
+  fogline-data:
+  ollama-models:

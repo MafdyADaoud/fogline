@@ -106,7 +106,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
 
 ## Phase 5 · Enterprise (months 9–12+)
 
-- [ ] **P5-01** Helm chart, self-hosted guide, air-gapped mode with local models
+- [x] **P5-01** Helm chart, self-hosted guide, air-gapped mode with local models
   - Fresh install on a clean cluster in under 30 minutes, no outbound network needed in air-gapped mode
 - [ ] **P5-02** SSO (SAML, OIDC) and SCIM provisioning
 - [ ] **P5-03** Audit and compliance reports: evidence of human review and understanding of AI-written code
