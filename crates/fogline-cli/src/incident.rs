@@ -582,6 +582,9 @@ fn run_sync(args: &IncidentSyncArgs) -> Result<()> {
     let since_secs = now_secs.saturating_sub(i64::from(args.since_days) * SECONDS_PER_DAY_I64);
     let (canonical_root, fallback_repo_id) = normalize_repo_identity(&args.path);
     let db_path = args.db.clone().unwrap_or_else(|| args.path.join(".fogline").join("fogline.db"));
+    if !db_path.is_file() {
+        bail!("no scan database at `{}`; run `fogline scan` first", db_path.display());
+    }
     let member_email = args
         .member
         .as_deref()
@@ -762,9 +765,15 @@ async fn update_matched_criticalities(
         };
         #[allow(clippy::cast_precision_loss)]
         let norm_incidents = (inc_ids.len() as f64 / max_incidents as f64).clamp(0.0, 1.0);
-        let mut inputs = parse_criticality_inputs(&module.criticality_inputs_json);
+        let (mut inputs, is_legacy) =
+            parse_criticality_inputs_with_legacy(&module.criticality_inputs_json);
         inputs.incidents = norm_incidents;
-        let raw_crit = criticality(inputs, &policy.scoring.criticality_weights);
+        let raw_crit = if is_legacy && module.criticality > 0.0 {
+            (module.criticality + norm_incidents * policy.scoring.criticality_weights.incidents)
+                .clamp(0.0, 1.0)
+        } else {
+            criticality(inputs, &policy.scoring.criticality_weights)
+        };
         let norm_path = normalize_rel_path(&module.root_path);
         let listed_critical =
             policy.scoring.critical_paths.iter().any(|p| glob_match(p, &norm_path));
@@ -832,8 +841,7 @@ async fn recompute_member_module_score(
     }
     let ev = evidence_with_config(&signals, module.line_count.max(1), &policy.scoring);
     let new_score = score(ev, policy.scoring.tau);
-    #[allow(clippy::cast_possible_truncation)]
-    let signal_count = signals.len() as u32;
+    let signal_count = u32::try_from(signals.len()).unwrap_or(u32::MAX);
     store
         .upsert_score(&ComprehensionScoreRecord {
             member_id: member_id.to_string(),
@@ -941,6 +949,9 @@ fn run_brief(args: &IncidentBriefArgs) -> Result<()> {
         None => load_repo_policy_or_default(&args.path)?,
     };
     let db_path = args.db.clone().unwrap_or_else(|| args.path.join(".fogline").join("fogline.db"));
+    if !db_path.is_file() {
+        bail!("no scan database at `{}`; run `fogline scan` first", db_path.display());
+    }
     let (canonical_root, fallback_repo_id) = normalize_repo_identity(&args.path);
     let fallback_repo_name = args
         .path
@@ -1529,7 +1540,7 @@ fn parse_opsgenie_response(
     Ok((out, paging_next))
 }
 
-fn parse_criticality_inputs(raw: &str) -> CriticalityInputs {
+fn parse_criticality_inputs_with_legacy(raw: &str) -> (CriticalityInputs, bool) {
     #[derive(Deserialize, Default)]
     struct PartialInputs {
         #[serde(default)]
@@ -1541,13 +1552,25 @@ fn parse_criticality_inputs(raw: &str) -> CriticalityInputs {
         #[serde(default)]
         override_boost: f64,
     }
+    let is_legacy = serde_json::from_str::<Value>(raw)
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .is_none_or(|obj| !obj.contains_key("churn") && !obj.contains_key("fanin"));
     let parsed: PartialInputs = serde_json::from_str(raw).unwrap_or_default();
-    CriticalityInputs {
-        churn: parsed.churn,
-        incidents: parsed.incidents,
-        fanin: parsed.fanin,
-        override_boost: parsed.override_boost,
-    }
+    (
+        CriticalityInputs {
+            churn: parsed.churn,
+            incidents: parsed.incidents,
+            fanin: parsed.fanin,
+            override_boost: parsed.override_boost,
+        },
+        is_legacy,
+    )
+}
+
+#[cfg(test)]
+fn parse_criticality_inputs(raw: &str) -> CriticalityInputs {
+    parse_criticality_inputs_with_legacy(raw).0
 }
 
 fn enforce_response_bounds(headers: &[(String, String)], body: &str, provider: &str) -> Result<()> {
@@ -1688,6 +1711,9 @@ fn parse_rfc3339_utc(input: &str) -> Option<i64> {
         };
         let oh: i64 = hh_str.parse().ok()?;
         let om: i64 = mm_str.parse().ok()?;
+        if !(0..=23).contains(&oh) || !(0..=59).contains(&om) {
+            return None;
+        }
         sign * (oh * 3_600 + om * 60)
     };
 
@@ -1799,6 +1825,8 @@ mod tests {
         assert_eq!(parse_rfc3339_utc("2023-11-14T23:13:20+01:00"), Some(ts));
         assert_eq!(parse_rfc3339_utc("2023-11-14T22:13:20.456Z"), Some(ts));
         assert_eq!(parse_timestamp_value(&json!(1_700_000_000_000_i64)), Some(ts));
+        assert_eq!(parse_rfc3339_utc("2023-11-14T22:13:20+25:00"), None);
+        assert_eq!(parse_rfc3339_utc("2023-11-14T22:13:20+01:99"), None);
     }
 
     #[test]
@@ -2178,6 +2206,67 @@ mod tests {
         .expect("sync 2");
         assert_eq!(r2.signals_recorded, 0);
         assert_eq!(r2.signals_skipped_duplicate, 1);
+    }
+
+    #[tokio::test]
+    async fn sync_does_not_drop_legacy_empty_inputs_criticality() {
+        let store = SqliteStore::open_in_memory().await.expect("store");
+        let policy = Policy::from_preset(fogline_core::Preset::Balanced);
+        store
+            .upsert_repo(&RepoRecord {
+                id: "repo:legacy".into(),
+                root_path: "/tmp/legacy".into(),
+                name: "legacy".into(),
+                default_branch: "main".into(),
+                deployment_mode: "ci_only".into(),
+            })
+            .await
+            .expect("repo");
+        store
+            .upsert_module(&ModuleRecord {
+                id: "mod:legacy-auth".into(),
+                repo_id: "repo:legacy".into(),
+                root_path: "src/auth".into(),
+                name: "auth".into(),
+                language: "rust".into(),
+                criticality: 0.72,
+                criticality_inputs_json: "{}".into(),
+                line_count: 400,
+                fan_in: 5,
+            })
+            .await
+            .expect("mod");
+
+        let incidents = vec![NormalizedIncident {
+            id: "INC-99".into(),
+            service: "auth-service".into(),
+            is_resolved: false,
+            occurred_at: 1_700_001_000,
+            tags: vec![],
+        }];
+        let service_map =
+            parse_service_map(&["auth-service=src/auth".to_string()]).expect("service map");
+
+        let r = apply_incident_sync(
+            &store,
+            "repo:legacy",
+            &policy,
+            IncidentProvider::Pagerduty,
+            &incidents,
+            &service_map,
+            None,
+            1_700_002_000,
+            false,
+        )
+        .await
+        .expect("sync legacy");
+        assert_eq!(r.modules_updated, 1);
+        let updated = store.get_module("mod:legacy-auth").await.expect("get").expect("exists");
+        assert!(
+            updated.criticality > 0.72,
+            "expected legacy criticality 0.72 to increase, got {}",
+            updated.criticality
+        );
     }
 
     #[tokio::test]
