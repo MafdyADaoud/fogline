@@ -1,0 +1,182 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "fogline.fullname" . }}
+  labels:
+    {{- include "fogline.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "fogline.selectorLabels" . | nindent 6 }}
+  strategy:
+    # SQLite local store uses ReadWriteOnce storage; Recreate avoids multi-attach contention.
+    type: Recreate
+  template:
+    metadata:
+      annotations:
+        checksum/policy: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "fogline.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "fogline.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automount }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: fogline
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - mcp
+            - --http
+            - --bind
+            - "0.0.0.0:{{ .Values.service.port }}"
+            - --db
+            - /data/fogline.db
+            - --policy
+            - /etc/fogline/.fogline.yml
+            - --oauth-issuer
+            - {{ .Values.oauth.issuer | quote }}
+            - --oauth-audience
+            - {{ .Values.oauth.audience | quote }}
+            {{- with .Values.extraArgs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            - {{ .Values.workspacePath | quote }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.port }}
+              protocol: TCP
+          env:
+            - name: FOGLINE_AIRGAPPED
+              value: {{ ternary "1" "0" .Values.airGapped.enabled | quote }}
+            {{- if .Values.llm.baseUrl }}
+            - name: FOGLINE_LLM_BASE_URL
+              value: {{ .Values.llm.baseUrl | quote }}
+            {{- else if .Values.ollama.enabled }}
+            - name: FOGLINE_LLM_BASE_URL
+              value: {{ printf "http://127.0.0.1:%v/v1" .Values.ollama.port | quote }}
+            {{- end }}
+            - name: FOGLINE_MCP_OAUTH_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "fogline.secretName" . }}
+                  key: {{ .Values.secrets.mcpOauthSecretKey }}
+            - name: FOGLINE_KNOWLEDGE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "fogline.secretName" . }}
+                  key: {{ .Values.secrets.knowledgeSecretKey }}
+            {{- if not .Values.airGapped.enabled }}
+            - name: {{ .Values.secrets.llmKeySecretKey }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "fogline.secretName" . }}
+                  key: {{ .Values.secrets.llmKeySecretKey }}
+                  optional: true
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          livenessProbe:
+            httpGet:
+              path: /.well-known/oauth-protected-resource
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /.well-known/oauth-protected-resource
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: policy
+              mountPath: /etc/fogline
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+        {{- if .Values.ollama.enabled }}
+        - name: ollama
+          securityContext:
+            {{- toYaml .Values.ollama.securityContext | nindent 12 }}
+          image: "{{ .Values.ollama.image.repository }}:{{ .Values.ollama.image.tag }}"
+          imagePullPolicy: {{ .Values.ollama.image.pullPolicy }}
+          env:
+            - name: OLLAMA_HOST
+              value: {{ printf "127.0.0.1:%v" .Values.ollama.port | quote }}
+            - name: OLLAMA_MODELS
+              value: /ollama/models
+            {{- with .Values.ollama.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: ollama
+              containerPort: {{ .Values.ollama.port }}
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: ollama
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.ollama.resources | nindent 12 }}
+          volumeMounts:
+            - name: ollama-models
+              mountPath: /ollama/models
+            - name: ollama-tmp
+              mountPath: /tmp
+        {{- end }}
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "fogline.pvcName" . }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: policy
+          configMap:
+            name: {{ include "fogline.fullname" . }}-policy
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.ollama.enabled }}
+        - name: ollama-models
+          {{- if .Values.ollama.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "fogline.fullname" . }}-ollama-models
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: ollama-tmp
+          emptyDir: {}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

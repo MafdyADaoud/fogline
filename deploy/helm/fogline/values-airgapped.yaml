@@ -1,0 +1,54 @@
+# Air-gapped overlay for Fogline.
+# Usage:
+#   helm install fogline ./deploy/helm/fogline \
+#     -f ./deploy/helm/fogline/values.yaml \
+#     -f ./deploy/helm/fogline/values-airgapped.yaml \
+#     --set image.repository=registry.internal/fogline \
+#     --set secrets.existingSecret=fogline-secrets
+
+image:
+  # Override to point at your internal/mirrored container registry.
+  repository: registry.internal/fogline
+  pullPolicy: IfNotPresent
+
+airGapped:
+  enabled: true
+
+llm:
+  provider: ollama
+  # Points at the co-located Ollama sidecar over loopback.
+  # Override to a cluster-internal Service (e.g. http://ollama.llm.svc.cluster.local:11434/v1)
+  # when running a shared Ollama or vLLM deployment.
+  baseUrl: "http://127.0.0.1:11434/v1"
+  models:
+    triage: "qwen2.5-coder:7b"
+    questions: "qwen2.5-coder:14b"
+    judge: "qwen2.5-coder:14b"
+  monthlyBudgetUsd: 0
+
+ollama:
+  enabled: true
+  image:
+    # Override to point at your internal/mirrored Ollama image.
+    repository: registry.internal/ollama/ollama
+    tag: "0.5.7"
+    pullPolicy: IfNotPresent
+
+# Explicitly reaffirm non-negotiable privacy defaults.
+policy:
+  mode: self_hosted
+  visibility:
+    individual: private
+    require_consent: true
+  data:
+    retention_months: 12
+    store_snippets: false
+
+# Strictly deny all public internet egress; only DNS (for cluster service resolution)
+# and explicitly configured internal LLM services are allowed.
+networkPolicy:
+  enabled: true
+  airGapped: true
+  allowDns: true
+  llmEgress: []
+  extraEgress: []

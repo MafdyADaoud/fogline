@@ -1,0 +1,25 @@
+Fogline MCP server has been installed!
+
+Privacy defaults active:
+  visibility.individual = {{ .Values.policy.visibility.individual }}
+  data.store_snippets   = {{ .Values.policy.data.store_snippets }}
+  airGapped.enabled     = {{ .Values.airGapped.enabled }}
+  networkPolicy.enabled = {{ .Values.networkPolicy.enabled }} (airGapped={{ .Values.networkPolicy.airGapped }})
+
+1. Check pod readiness:
+   kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "fogline.fullname" . }}
+
+2. Verify the MCP server metadata endpoint:
+   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "fogline.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+   curl -s http://127.0.0.1:{{ .Values.service.port }}/.well-known/oauth-protected-resource
+
+3. Validate the mounted policy:
+   kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "fogline.fullname" . }} -c fogline -- \
+     fogline policy validate --file /etc/fogline/.fogline.yml
+
+{{- if .Values.airGapped.enabled }}
+
+4. Air-gapped verification:
+   - Outbound internet egress is blocked by NetworkPolicy (no 0.0.0.0/0 rule) and FOGLINE_AIRGAPPED=1.
+   - Load pre-pulled Ollama model blobs into the ollama-models PVC before running LLM-backed tools.
+{{- end }}

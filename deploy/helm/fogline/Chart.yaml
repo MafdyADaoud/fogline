@@ -1,0 +1,19 @@
+apiVersion: v2
+name: fogline
+description: Self-hosted Fogline MCP server with private-by-default policies and optional air-gapped local LLM mode.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/MafdyADaoud/fogline
+sources:
+  - https://github.com/MafdyADaoud/fogline
+keywords:
+  - fogline
+  - mcp
+  - code-comprehension
+  - self-hosted
+  - air-gapped
+  - ollama
+maintainers:
+  - name: The Fogline Authors
+    url: https://github.com/MafdyADaoud/fogline
