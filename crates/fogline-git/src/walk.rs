@@ -389,67 +389,81 @@ fn diff_commit_files(
     };
 
     let mut diffs = Vec::new();
+    let mut diff_err: Option<GitError> = None;
     let mut changes = parent_tree.changes().map_err(|e| GitError::Traversal(e.to_string()))?;
     changes
         .for_each_to_obtain_tree(&commit_tree, |change| {
-            match change {
-                Change::Addition { entry_mode, id, location, .. } => {
-                    if entry_mode.is_blob() {
-                        let bytes = read_blob_bytes(repo, id.detach())?;
-                        let added = count_text_lines(&bytes);
-                        let added_ranges = if added > 0 { vec![(1, added)] } else { Vec::new() };
-                        diffs.push(RawFileDiff {
-                            path: location.to_str_lossy().into_owned(),
-                            added,
-                            deleted: 0,
-                            added_ranges,
-                        });
+            let step = (|| -> Result<(), GitError> {
+                match change {
+                    Change::Addition { entry_mode, id, location, .. } => {
+                        if entry_mode.is_blob() {
+                            let bytes = read_blob_bytes(repo, id.detach())?;
+                            let added = count_text_lines(&bytes);
+                            let added_ranges =
+                                if added > 0 { vec![(1, added)] } else { Vec::new() };
+                            diffs.push(RawFileDiff {
+                                path: location.to_str_lossy().into_owned(),
+                                added,
+                                deleted: 0,
+                                added_ranges,
+                            });
+                        }
+                    }
+                    Change::Deletion { entry_mode, id, location, .. } => {
+                        if entry_mode.is_blob() {
+                            let bytes = read_blob_bytes(repo, id.detach())?;
+                            let deleted = count_text_lines(&bytes);
+                            diffs.push(RawFileDiff {
+                                path: location.to_str_lossy().into_owned(),
+                                added: 0,
+                                deleted,
+                                added_ranges: Vec::new(),
+                            });
+                        }
+                    }
+                    Change::Modification { entry_mode, previous_id, id, location, .. } => {
+                        if entry_mode.is_blob() {
+                            let old_bytes = read_blob_bytes(repo, previous_id.detach())?;
+                            let new_bytes = read_blob_bytes(repo, id.detach())?;
+                            let (added, deleted, added_ranges) =
+                                diff_blob_lines(&old_bytes, &new_bytes);
+                            diffs.push(RawFileDiff {
+                                path: location.to_str_lossy().into_owned(),
+                                added,
+                                deleted,
+                                added_ranges,
+                            });
+                        }
+                    }
+                    Change::Rewrite { entry_mode, source_id, id, location, .. } => {
+                        if entry_mode.is_blob() {
+                            let old_bytes = read_blob_bytes(repo, source_id.detach())?;
+                            let new_bytes = read_blob_bytes(repo, id.detach())?;
+                            let (added, deleted, added_ranges) =
+                                diff_blob_lines(&old_bytes, &new_bytes);
+                            diffs.push(RawFileDiff {
+                                path: location.to_str_lossy().into_owned(),
+                                added,
+                                deleted,
+                                added_ranges,
+                            });
+                        }
                     }
                 }
-                Change::Deletion { entry_mode, id, location, .. } => {
-                    if entry_mode.is_blob() {
-                        let bytes = read_blob_bytes(repo, id.detach())?;
-                        let deleted = count_text_lines(&bytes);
-                        diffs.push(RawFileDiff {
-                            path: location.to_str_lossy().into_owned(),
-                            added: 0,
-                            deleted,
-                            added_ranges: Vec::new(),
-                        });
-                    }
-                }
-                Change::Modification { entry_mode, previous_id, id, location, .. } => {
-                    if entry_mode.is_blob() {
-                        let old_bytes = read_blob_bytes(repo, previous_id.detach())?;
-                        let new_bytes = read_blob_bytes(repo, id.detach())?;
-                        let (added, deleted, added_ranges) =
-                            diff_blob_lines(&old_bytes, &new_bytes);
-                        diffs.push(RawFileDiff {
-                            path: location.to_str_lossy().into_owned(),
-                            added,
-                            deleted,
-                            added_ranges,
-                        });
-                    }
-                }
-                Change::Rewrite { entry_mode, source_id, id, location, .. } => {
-                    if entry_mode.is_blob() {
-                        let old_bytes = read_blob_bytes(repo, source_id.detach())?;
-                        let new_bytes = read_blob_bytes(repo, id.detach())?;
-                        let (added, deleted, added_ranges) =
-                            diff_blob_lines(&old_bytes, &new_bytes);
-                        diffs.push(RawFileDiff {
-                            path: location.to_str_lossy().into_owned(),
-                            added,
-                            deleted,
-                            added_ranges,
-                        });
-                    }
+                Ok(())
+            })();
+            match step {
+                Ok(()) => Ok::<_, gix::Error>(Action::Continue(())),
+                Err(err) => {
+                    diff_err = Some(err);
+                    Ok(Action::Break(()))
                 }
             }
-            Ok::<_, GitError>(Action::Continue(()))
         })
         .map_err(|e| GitError::Traversal(e.to_string()))?;
+    if let Some(err) = diff_err {
+        return Err(err);
+    }
 
     diffs.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(diffs)
