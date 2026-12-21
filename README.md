@@ -72,7 +72,7 @@ tar xzf "fogline-v0.1.0-$target.tar.gz" && sudo mv fogline /usr/local/bin/
 
 On Windows, download `fogline-v0.1.0-x86_64-pc-windows-msvc.zip` from the same page, unzip it and put `fogline.exe` on your `PATH`.
 
-Or build it with Cargo (Rust 1.94 or newer; compiling takes a few minutes):
+Or build it with Cargo (Rust 1.95 or newer; compiling takes a few minutes):
 
 ```bash
 cargo install fogline
