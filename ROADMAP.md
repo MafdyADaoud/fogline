@@ -109,7 +109,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
 - [x] **P5-01** Helm chart, self-hosted guide, air-gapped mode with local models
   - Fresh install on a clean cluster in under 30 minutes, no outbound network needed in air-gapped mode
 - [ ] **P5-02** SSO (SAML, OIDC) and SCIM provisioning
-- [ ] **P5-03** Audit and compliance reports: evidence of human review and understanding of AI-written code
+- [x] **P5-03** Audit and compliance reports: evidence of human review and understanding of AI-written code
   - Export as PDF and CSV, per repo and period
 - [ ] **P5-04** Data residency regions (HUMAN DECISION: which regions)
 - [ ] **P5-05** Incident integrations (PagerDuty, Opsgenie) and the on-call readiness brief
