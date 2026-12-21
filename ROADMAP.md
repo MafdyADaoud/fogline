@@ -97,7 +97,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
   - Works offline with a local scan
 - [ ] **P4-04** Bounties, seasons, opt-in leaderboards, streaks with working-week rules
   - Leaderboards exclude non-consenting members
-- [ ] **P4-05** Bitbucket adapter; Microsoft Teams and Discord notifications
+- [x] **P4-05** Bitbucket adapter; Microsoft Teams and Discord notifications
   - Platform parity suite passes
 - [ ] **P4-06** Knowledge base search in the UI (pgvector)
   - Results respect each entry's visibility
