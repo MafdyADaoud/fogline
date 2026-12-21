@@ -484,7 +484,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
 - [x] **P5-03** Audit and compliance reports: evidence of human review and understanding of AI-written code
   - Export as PDF and CSV, per repo and period
 - [ ] **P5-04** Data residency regions (HUMAN DECISION: which regions)
-- [ ] **P5-05** Incident integrations (PagerDuty, Opsgenie) and the on-call readiness brief
+- [x] **P5-05** Incident integrations (PagerDuty, Opsgenie) and the on-call readiness brief
 - [ ] **P5-06** JetBrains plugin, Backstage plugin, OpenTelemetry export of team metrics
 
 ## Testing and quality gates

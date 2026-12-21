@@ -7,6 +7,7 @@ mod churn_ops;
 mod compliance_ops;
 mod crypto;
 mod error;
+mod incident_ops;
 mod knowledge_ops;
 mod models;
 mod profile_ops;
@@ -23,6 +24,7 @@ pub use compliance_ops::{
 };
 pub use crypto::{OrgEncryptionKey, decrypt_at_rest, encrypt_at_rest};
 pub use error::StoreError;
+pub use incident_ops::ModuleIncidentStats;
 pub use models::{
     AuditLogRecord, CommitRecord, ComprehensionScoreRecord, KnowledgeRecord, MemberConsent,
     MemberRecord, MemberRole, ModuleAggregateStats, ModuleChurnRecord, ModuleRecord,

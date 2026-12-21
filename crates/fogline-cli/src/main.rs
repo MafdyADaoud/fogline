@@ -5,6 +5,7 @@ mod digest;
 mod gate;
 mod glob;
 mod hook;
+mod incident;
 mod llm_env;
 mod map;
 mod mcp_cmd;
@@ -198,6 +199,8 @@ enum Command {
     Mcp(mcp_cmd::McpCliArgs),
     /// Install or run AI-agent hooks: claude-code, cursor, copilot, codex.
     Hook(hook::HookCliArgs),
+    /// Sync PagerDuty/Opsgenie incidents, verify webhooks, or render the on-call readiness brief.
+    Incident(incident::IncidentCliArgs),
     /// Show how the scoring model behaves on a few example signals.
     Demo,
 }
@@ -322,6 +325,7 @@ fn main() -> ExitCode {
         Command::Report(args) => exit_from(report::run_report_command(&args)),
         Command::Mcp(args) => exit_from(mcp_cmd::run_mcp_command(&args)),
         Command::Hook(args) => exit_from(hook::run_hook_command(&args)),
+        Command::Incident(args) => exit_from(incident::run_incident_command(&args)),
     }
 }
 

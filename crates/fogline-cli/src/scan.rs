@@ -266,6 +266,7 @@ fn run_scan_pipeline_inner(
             &repo_name,
             policy,
             &parsed_modules,
+            &inputs,
             &commits,
             &report,
             &ScanEvidence { history: &commit_signals, recorded: &recorded, churn: &churn },
@@ -836,6 +837,7 @@ fn persist_scan_sqlite(
     repo_name: &str,
     policy: &Policy,
     modules: &[ModuleInfo],
+    inputs: &[ModuleInput],
     commits: &[CommitStats],
     report: &RepoScoreReport,
     evidence: &ScanEvidence<'_>,
@@ -855,6 +857,7 @@ fn persist_scan_sqlite(
         repo_name,
         policy,
         modules,
+        inputs,
         commits,
         report,
         evidence,
@@ -870,6 +873,7 @@ async fn persist_scan_async(
     repo_name: &str,
     policy: &Policy,
     modules: &[ModuleInfo],
+    inputs: &[ModuleInput],
     commits: &[CommitStats],
     report: &RepoScoreReport,
     evidence: &ScanEvidence<'_>,
@@ -913,7 +917,9 @@ async fn persist_scan_async(
     }
 
     let mut module_ids = Vec::with_capacity(modules.len());
-    for (m, mr) in modules.iter().zip(report.modules.iter()) {
+    for ((m, mi), mr) in modules.iter().zip(inputs.iter()).zip(report.modules.iter()) {
+        let criticality_inputs_json =
+            serde_json::to_string(&mi.criticality_inputs).unwrap_or_else(|_| "{}".to_string());
         let mod_id = writer
             .upsert_module(&ModuleRecord {
                 id: format!("mod:{repo_id}:{}", m.root_path),
@@ -922,7 +928,7 @@ async fn persist_scan_async(
                 name: m.name.clone(),
                 language: m.language.as_str().to_string(),
                 criticality: mr.criticality,
-                criticality_inputs_json: "{}".to_string(),
+                criticality_inputs_json,
                 line_count: m.line_count,
                 fan_in: m.fan_in,
             })
