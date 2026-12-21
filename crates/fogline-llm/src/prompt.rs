@@ -92,6 +92,9 @@ impl PromptRegistry {
         if let Some(ticket) = &input.linked_ticket {
             let _ = writeln!(out, "{}", wrap_untrusted_data("linked_ticket", ticket));
         }
+        if let Some(ticket) = &input.ticket {
+            let _ = writeln!(out, "{}", wrap_untrusted_data("ticket", &ticket.render_untrusted()));
+        }
         for (idx, entry) in input.knowledge_entries.iter().enumerate() {
             let _ = writeln!(out, "{}", wrap_untrusted_data(&format!("knowledge_{idx}"), entry));
         }
@@ -107,13 +110,19 @@ impl PromptRegistry {
             .iter()
             .map(|t| serde_json::to_string(t).unwrap_or_default().trim_matches('"').to_string())
             .collect();
+        let ticket_block = input
+            .ticket
+            .as_ref()
+            .map(|t| format!("\n{}", wrap_untrusted_data("ticket", &t.render_untrusted())))
+            .unwrap_or_default();
         format!(
-            "Question count: {}\nAllowed types: {}\nLanguage: {}\n{}\n{}",
+            "Question count: {}\nAllowed types: {}\nLanguage: {}\n{}\n{}{}",
             input.count,
             types.join(", "),
             input.language,
             wrap_untrusted_data("module_context", &input.module_context),
             wrap_untrusted_data("diff", &input.diff),
+            ticket_block,
         )
     }
 

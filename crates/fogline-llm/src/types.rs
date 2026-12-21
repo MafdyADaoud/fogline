@@ -142,6 +142,41 @@ pub struct UsageRecord {
     pub cached: bool,
 }
 
+/// Structured issue-tracker context (Jira or Linear) supplied as untrusted prompt data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TicketContext {
+    /// Source tracker identifier (for example `"jira"` or `"linear"`).
+    pub source: String,
+    /// Issue key or identifier (for example `"PROJ-123"` or `"ENG-42"`).
+    pub key: String,
+    /// Issue title or summary (untrusted).
+    pub title: String,
+    /// Plain-text issue description (untrusted).
+    pub description: String,
+    /// Extracted acceptance criteria items (untrusted).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acceptance_criteria: Vec<String>,
+}
+
+impl TicketContext {
+    /// Render all ticket fields as plain text for wrapping inside [`crate::wrap_untrusted_data`].
+    #[must_use]
+    pub fn render_untrusted(&self) -> String {
+        let mut out = format!(
+            "Source: {}\nKey: {}\nTitle: {}\nDescription:\n{}",
+            self.source, self.key, self.title, self.description
+        );
+        if !self.acceptance_criteria.is_empty() {
+            out.push_str("\nAcceptance criteria:");
+            for item in &self.acceptance_criteria {
+                out.push_str("\n- ");
+                out.push_str(item);
+            }
+        }
+        out
+    }
+}
+
 /// Input for generating a PR comprehension briefing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrBriefingInput {
@@ -155,6 +190,9 @@ pub struct PrBriefingInput {
     pub knowledge_entries: Vec<String>,
     /// Optional linked ticket summary (untrusted).
     pub linked_ticket: Option<String>,
+    /// Optional structured Jira or Linear ticket context (untrusted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<TicketContext>,
 }
 
 /// Specific risky code location identified in a briefing.
@@ -214,6 +252,9 @@ pub struct SelfCheckQuestionsInput {
     pub types: Vec<QuestionType>,
     /// ISO language code (`en`, `ar`, ...).
     pub language: String,
+    /// Optional structured Jira or Linear ticket context (untrusted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<TicketContext>,
 }
 
 /// Single self-check question with grading rubric.

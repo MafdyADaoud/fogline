@@ -12,6 +12,7 @@ mod policy_cmd;
 mod profile;
 mod scan;
 mod selfcheck;
+mod ticket;
 
 use std::fs;
 use std::path::PathBuf;
@@ -109,6 +110,9 @@ enum Command {
         /// Override the LLM provider base URL.
         #[arg(long)]
         llm_base_url: Option<String>,
+        /// Explicit Jira or Linear ticket key (e.g. `PROJ-123`) overriding auto-detection.
+        #[arg(long)]
+        ticket: Option<String>,
     },
     /// Run a private self-check for the current branch's changes via a signed one-time link.
     Check {
@@ -142,6 +146,9 @@ enum Command {
         /// Print the signed one-time link and exit without starting the local server.
         #[arg(long)]
         link_only: bool,
+        /// Explicit Jira or Linear ticket key (e.g. `PROJ-123`) overriding auto-detection.
+        #[arg(long)]
+        ticket: Option<String>,
     },
     /// Evaluate merge gates, process `/fogline bypass <reason>`, and publish a check run.
     Gate {
@@ -270,6 +277,7 @@ fn main() -> ExitCode {
             dry_run,
             api_url,
             llm_base_url,
+            ticket,
         } => exit_from(brief::run_brief_command(&brief::BriefCliArgs {
             path,
             pr,
@@ -280,6 +288,7 @@ fn main() -> ExitCode {
             dry_run,
             api_url,
             llm_base_url,
+            ticket,
         })),
         Command::Check {
             path,
@@ -292,6 +301,7 @@ fn main() -> ExitCode {
             ttl_seconds,
             llm_base_url,
             link_only,
+            ticket,
         } => exit_from(selfcheck::run_check_command(&selfcheck::CheckCliArgs {
             path,
             base,
@@ -303,6 +313,7 @@ fn main() -> ExitCode {
             ttl_seconds,
             llm_base_url,
             link_only,
+            ticket,
         })),
         Command::Digest(args) => exit_from(digest::run_digest_command(&args)),
         Command::Mcp(args) => exit_from(mcp_cmd::run_mcp_command(&args)),

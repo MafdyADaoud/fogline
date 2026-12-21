@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use fogline_core::{Policy, Signal, SignalKind, evidence_with_config, score};
 use fogline_llm::{
     AnswerGradingInput, LlmCache, LlmProvider, LlmService, SelfCheckQuestion,
-    SelfCheckQuestionsInput,
+    SelfCheckQuestionsInput, TicketContext,
 };
 use fogline_store::{
     ComprehensionScoreRecord, NewSelfCheck, OrgEncryptionKey, SelfCheckSubmission, SignalRecord,
@@ -69,6 +69,8 @@ pub struct CreateSelfCheckRequest {
     pub diff: String,
     /// Module context passed to the LLM as untrusted data (never persisted to `SQLite`).
     pub module_context: String,
+    /// Optional Jira or Linear ticket context passed as untrusted data (never persisted).
+    pub ticket: Option<TicketContext>,
     /// Base URL for the self-check link (for example `"http://127.0.0.1:41234"`).
     pub base_url: String,
     /// Current Unix timestamp in seconds.
@@ -164,6 +166,7 @@ where
             count: policy.selfcheck.questions,
             types: policy.selfcheck.types.clone(),
             language: policy.selfcheck.language.clone(),
+            ticket: req.ticket.clone(),
         })
         .await
         .context("failed to generate self-check questions")?;
