@@ -334,7 +334,7 @@ fn render_html(p: &Profile) -> String {
 }
 
 /// Write `contents` to `path`, readable only by the owner on Unix.
-fn write_private_file(path: &Path, contents: &str) -> Result<()> {
+pub(crate) fn write_private_file(path: &Path, contents: &str) -> Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {

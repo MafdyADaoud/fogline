@@ -1244,3 +1244,121 @@ fn hook_stop_for_claude_code_is_a_json_notice_offered_once_per_session() {
     assert!(second.status.success());
     assert!(second.stdout.is_empty(), "{}", String::from_utf8_lossy(&second.stdout));
 }
+
+#[test]
+fn scan_ide_snapshot_is_git_ignored_and_contains_only_local_users_signals() {
+    let (repo, db) = seed_two_member_profile_repo();
+    let p = &repo.path;
+    seed_bob_heavy_alice_light_activity(p, &db);
+    // Use a real empty file instead of `/dev/null` so `gix` can open it on Windows too.
+    let empty_cfg = TempDir::new("empty-gitconfig");
+    let empty_cfg_path = empty_cfg.path.join("gitconfig");
+    fs::write(&empty_cfg_path, "").expect("write empty gitconfig");
+
+    let scan_snapshot = |repo_path: &Path| {
+        Command::new(fogline_bin())
+            .arg("scan")
+            .arg(repo_path)
+            .args(["--months", "0", "--ide-snapshot"])
+            .env("GIT_CONFIG_GLOBAL", &empty_cfg_path)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .expect("fogline scan --ide-snapshot")
+    };
+
+    let snap_path = p.join(".fogline/ide-snapshot.json");
+
+    // 1. With no git user.email set, emit empty personal signals rather than guessing or leaking.
+    let out_no_email = scan_snapshot(p);
+    assert!(out_no_email.status.success(), "{}", String::from_utf8_lossy(&out_no_email.stderr));
+    let raw_no_email = fs::read_to_string(&snap_path).expect("read ide-snapshot.json");
+    let json_no_email: serde_json::Value =
+        serde_json::from_str(&raw_no_email).expect("valid snapshot JSON");
+    assert_eq!(json_no_email["schema_version"], 1);
+    let mods_no_email = json_no_email["modules"].as_array().expect("modules array");
+    assert_eq!(mods_no_email.len(), 2);
+    for m in mods_no_email {
+        assert_eq!(
+            m["my_signals"].as_array().expect("my_signals array").len(),
+            0,
+            "unset user.email must emit empty my_signals for {}",
+            m["root_path"]
+        );
+    }
+    let lower_no_email = raw_no_email.to_lowercase();
+    for needle in ["alice@example.com", "bob.secret", "bob secret", "pub fn a()"] {
+        assert!(!lower_no_email.contains(needle), "snapshot leaked `{needle}`:\n{raw_no_email}");
+    }
+
+    // 2. With user.email set to ALICE@example.com (different case), include only Alice's signals.
+    run_git(p, &["config", "user.email", "ALICE@example.com"]);
+    let out_alice = scan_snapshot(p);
+    assert!(out_alice.status.success(), "{}", String::from_utf8_lossy(&out_alice.stderr));
+    let raw_alice = fs::read_to_string(&snap_path).expect("read alice ide-snapshot.json");
+    let json_alice: serde_json::Value =
+        serde_json::from_str(&raw_alice).expect("valid alice snapshot JSON");
+    assert!(json_alice.get("scoring_config").is_some());
+    assert!(json_alice.get("repo_name").is_some());
+
+    let mods_alice = json_alice["modules"].as_array().expect("modules array");
+    let pay = mods_alice.iter().find(|m| m["root_path"] == "src/pay").expect("src/pay module");
+    let bob = mods_alice.iter().find(|m| m["root_path"] == "src/bob").expect("src/bob module");
+
+    let pay_signals = pay["my_signals"].as_array().expect("pay my_signals");
+    assert!(!pay_signals.is_empty(), "Alice must receive her own signals on src/pay");
+    assert!(
+        pay_signals.iter().any(|s| s["kind"] == "explain_back"),
+        "expected Alice's explain_back signal on src/pay: {pay_signals:?}"
+    );
+    assert_eq!(
+        bob["my_signals"].as_array().expect("bob my_signals").len(),
+        0,
+        "Alice must have zero signals on Bob's module"
+    );
+
+    // Aggregate metadata fields are present without exposing teammate scores or signals.
+    for key in [
+        "root_path",
+        "files",
+        "line_count",
+        "ai_share",
+        "fan_in",
+        "criticality_inputs",
+        "listed_critical",
+        "experts",
+        "min_experts",
+        "expert_threshold",
+        "my_signals",
+    ] {
+        assert!(pay.get(key).is_some(), "missing field `{key}` in module snapshot");
+    }
+
+    let lower_alice = raw_alice.to_lowercase();
+    for needle in [
+        "bob.secret",
+        "bob secret",
+        "member_scores",
+        "member_signals",
+        "best_score",
+        "0.95",
+        "pub fn a()",
+        "alice@example.com",
+    ] {
+        assert!(!lower_alice.contains(needle), "snapshot leaked `{needle}`:\n{raw_alice}");
+    }
+
+    // The snapshot lives in git-ignored `.fogline/`, owner-readable only on Unix.
+    let ignored = Command::new("git")
+        .arg("-C")
+        .arg(p)
+        .args(["check-ignore", "-q", ".fogline/ide-snapshot.json"])
+        .status()
+        .expect("check-ignore");
+    assert!(ignored.success(), "ide-snapshot.json must be git-ignored");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = fs::metadata(&snap_path).expect("metadata").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+}
