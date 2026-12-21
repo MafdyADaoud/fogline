@@ -10,6 +10,7 @@ mod map;
 mod mcp_cmd;
 mod policy_cmd;
 mod profile;
+mod report;
 mod scan;
 mod selfcheck;
 mod ticket;
@@ -186,6 +187,8 @@ enum Command {
     /// Render or send a team-level weekly Slack, Microsoft Teams, or Discord digest respecting
     /// quiet hours and working week.
     Digest(digest::DigestCliArgs),
+    /// Export an aggregate-only audit and compliance report as CSV or PDF.
+    Report(report::ReportCliArgs),
     /// Validate, explain, or simulate the team policy in `.fogline.yml`.
     Policy {
         #[command(subcommand)]
@@ -316,6 +319,7 @@ fn main() -> ExitCode {
             ticket,
         })),
         Command::Digest(args) => exit_from(digest::run_digest_command(&args)),
+        Command::Report(args) => exit_from(report::run_report_command(&args)),
         Command::Mcp(args) => exit_from(mcp_cmd::run_mcp_command(&args)),
         Command::Hook(args) => exit_from(hook::run_hook_command(&args)),
     }

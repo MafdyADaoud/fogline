@@ -4,6 +4,7 @@
 //! idempotent writes and privacy-checked score queries (`visible_scores`).
 
 mod churn_ops;
+mod compliance_ops;
 mod crypto;
 mod error;
 mod knowledge_ops;
@@ -16,6 +17,10 @@ mod team_ops;
 pub use fogline_core as core;
 
 pub use churn_ops::HISTORY_SOURCE_PREFIX;
+pub use compliance_ops::{
+    ComplianceAuditEntry, ComplianceModuleRow, ComplianceReportData, ComplianceSignalCounts,
+    pseudonymize_actor,
+};
 pub use crypto::{OrgEncryptionKey, decrypt_at_rest, encrypt_at_rest};
 pub use error::StoreError;
 pub use models::{

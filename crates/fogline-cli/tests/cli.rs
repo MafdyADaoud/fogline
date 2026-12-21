@@ -266,8 +266,8 @@ fn help_lists_only_commands_that_work() {
     assert!(out.status.success());
     let help = String::from_utf8_lossy(&out.stdout);
     for shown in [
-        "scan", "map", "profile", "brief", "check", "gate", "digest", "policy", "mcp", "hook",
-        "demo",
+        "scan", "map", "profile", "brief", "check", "gate", "digest", "report", "policy", "mcp",
+        "hook", "demo",
     ] {
         assert!(help.contains(&format!("  {shown} ")), "`{shown}` missing from help: {help}");
     }
@@ -1361,4 +1361,395 @@ fn scan_ide_snapshot_is_git_ignored_and_contains_only_local_users_signals() {
         let mode = fs::metadata(&snap_path).expect("metadata").permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
     }
+}
+
+fn verify_pdf_xref(bytes: &[u8]) -> usize {
+    assert!(bytes.starts_with(b"%PDF-1.4\n"), "missing PDF 1.4 header");
+    let text = String::from_utf8_lossy(bytes);
+    assert!(text.ends_with("%%EOF\n"), "missing %%EOF");
+    let startxref_pos = text.rfind("startxref\n").expect("startxref");
+    let xref_offset: usize = text[startxref_pos + "startxref\n".len()..]
+        .lines()
+        .next()
+        .expect("xref offset line")
+        .parse()
+        .expect("numeric xref offset");
+    let xref_text = std::str::from_utf8(&bytes[xref_offset..]).expect("utf8 xref");
+    let mut lines = xref_text.lines();
+    assert_eq!(lines.next(), Some("xref"));
+    let total: usize =
+        lines.next().expect("count line").split_whitespace().nth(1).expect("n").parse().expect("u");
+    assert_eq!(lines.next(), Some("0000000000 65535 f "));
+    for id in 1..total {
+        let entry = lines.next().expect("xref entry");
+        assert!(entry.ends_with(" 00000 n "), "bad xref entry: {entry}");
+        let offset: usize = entry[0..10].parse().expect("offset");
+        let expected = format!("{id} 0 obj\n");
+        assert!(
+            bytes[offset..].starts_with(expected.as_bytes()),
+            "object {id} offset mismatch at {offset}"
+        );
+    }
+    text.matches("/Type /Page ").count()
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn report_exports_csv_and_pdf_with_period_filtering_and_privacy_guarantees() {
+    use fogline_store::{
+        AuditLogRecord, CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord,
+        MemberRole, ModuleRecord, NewSelfCheck, RepoRecord, SelfCheckSubmission, SignalRecord,
+    };
+
+    let dir = TempDir::new("compliance-report");
+    let repo_dir = dir.path.join("acme-api");
+    fs::create_dir_all(&repo_dir).expect("mkdir repo");
+    let db_path = dir.path.join("fogline.db");
+    let csv_path = dir.path.join("out").join("compliance.csv");
+    let pdf_path = dir.path.join("out").join("compliance.pdf");
+
+    let canonical = repo_dir.canonicalize().expect("canonicalize").to_string_lossy().into_owned();
+    let repo_id = "repo:acme-api:test01";
+
+    // Fixed timestamps:
+    //   in window:  2026-12-01..=2026-12-10
+    //   outside:    2026-11-15
+    let ts_old = 1_794_700_800_i64; // 2026-11-15T00:00:00Z
+    let ts_in = 1_796_428_800_i64; // 2026-12-05T00:00:00Z
+
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+    rt.block_on(async {
+        let store = SqliteStore::open_path(&db_path).await.expect("open db");
+        store
+            .upsert_repo(&RepoRecord {
+                id: repo_id.to_string(),
+                root_path: canonical.clone(),
+                name: "acme-api".to_string(),
+                default_branch: "main".to_string(),
+                deployment_mode: "ci_only".to_string(),
+            })
+            .await
+            .expect("upsert repo");
+
+        for (id, name, email) in [
+            ("mem-alice", "Alice Secret", "alice.secret@example.com"),
+            ("mem-bob", "Bob Secret", "bob.secret@example.com"),
+        ] {
+            store
+                .upsert_member(&MemberRecord {
+                    id: id.to_string(),
+                    display_name: name.to_string(),
+                    role: MemberRole::Member,
+                    email: email.to_string(),
+                    identities_json: "{}".to_string(),
+                    consent: MemberConsent::default(),
+                    timezone: "UTC".to_string(),
+                    working_week_json: "[\"mon\",\"tue\",\"wed\",\"thu\",\"fri\"]".to_string(),
+                })
+                .await
+                .expect("upsert member");
+        }
+
+        store
+            .upsert_module(&ModuleRecord {
+                id: "mod-pay".to_string(),
+                repo_id: repo_id.to_string(),
+                root_path: "src/payments".to_string(),
+                name: "payments".to_string(),
+                language: "rust".to_string(),
+                criticality: 0.85,
+                criticality_inputs_json: "{}".to_string(),
+                line_count: 600,
+                fan_in: 4,
+            })
+            .await
+            .expect("upsert module");
+
+        store
+            .upsert_score(&ComprehensionScoreRecord {
+                member_id: "mem-alice".to_string(),
+                module_id: "mod-pay".to_string(),
+                score: 0.95,
+                computed_at: ts_in,
+                signal_count: 4,
+            })
+            .await
+            .expect("score alice");
+        store
+            .upsert_score(&ComprehensionScoreRecord {
+                member_id: "mem-bob".to_string(),
+                module_id: "mod-pay".to_string(),
+                score: 0.12,
+                computed_at: ts_in,
+                signal_count: 1,
+            })
+            .await
+            .expect("score bob");
+
+        // One old commit (must be excluded), one in-period commit (must be counted).
+        store
+            .upsert_commit(&CommitRecord {
+                repo_id: repo_id.to_string(),
+                sha: "sha-old".to_string(),
+                author_member_id: Some("mem-bob".to_string()),
+                committed_at: ts_old,
+                ai_lines: 999,
+                human_lines: 0,
+                unknown_lines: 0,
+                attribution_source: "git_ai".to_string(),
+            })
+            .await
+            .expect("old commit");
+        store
+            .upsert_commit(&CommitRecord {
+                repo_id: repo_id.to_string(),
+                sha: "sha-in".to_string(),
+                author_member_id: Some("mem-alice".to_string()),
+                committed_at: ts_in,
+                ai_lines: 40,
+                human_lines: 40,
+                unknown_lines: 20,
+                attribution_source: "git_ai".to_string(),
+            })
+            .await
+            .expect("in commit");
+
+        for (id, kind, at) in [
+            ("sig-old", SignalKind::ApproveOnly, ts_old),
+            ("sig-rev", SignalKind::ReviewSubstantive, ts_in),
+            ("sig-exp", SignalKind::ExplainBack, ts_in + 60),
+        ] {
+            store
+                .record_signal(&SignalRecord {
+                    id: id.to_string(),
+                    member_id: "mem-alice".to_string(),
+                    module_id: "mod-pay".to_string(),
+                    kind,
+                    quality: Some(0.9),
+                    occurred_at: at,
+                    source_ref: format!("cli-test:{id}"),
+                    evidence_json: r#"{"snippet":"fn leaked_secret_snippet() {}"}"#.to_string(),
+                })
+                .await
+                .expect("signal");
+        }
+
+        store
+            .create_self_check(&NewSelfCheck {
+                id: "sc-priv".to_string(),
+                repo_id: repo_id.to_string(),
+                pr_or_session_ref: "pr:7".to_string(),
+                member_id: "mem-alice".to_string(),
+                module_ids: vec!["mod-pay".to_string()],
+                questions_json: "[]".to_string(),
+                token_nonce_hash: "hash7".to_string(),
+                token_expires_at: ts_in + 86_400,
+                created_at: ts_in,
+            })
+            .await
+            .expect("create sc");
+        let enc_key = fogline_store::OrgEncryptionKey::from_secret("cli-test-compliance-key")
+            .expect("encryption key");
+        store
+            .complete_self_check(
+                &SelfCheckSubmission {
+                    self_check_id: "sc-priv".to_string(),
+                    expected_nonce_hash: "hash7".to_string(),
+                    answers_json: r#"["SUPER_PRIVATE_SELF_CHECK_ANSWER"]"#.to_string(),
+                    feedback_json: r#"["PRIVATE_FEEDBACK"]"#.to_string(),
+                    grade: 0.91,
+                    seconds_spent: 90,
+                    completed_at: ts_in + 120,
+                },
+                &enc_key,
+            )
+            .await
+            .expect("complete sc");
+
+        store
+            .record_audit_log(&AuditLogRecord {
+                id: "audit-bypass-1".to_string(),
+                actor_id: "bob.secret@example.com".to_string(),
+                action: "gate_bypass".to_string(),
+                target: "acme/api#7".to_string(),
+                before_json: Some(r#"{"mode":"hard_block","verdict":"hard_block"}"#.to_string()),
+                after_json: Some(
+                    r#"{"actor_role":"lead","bypass_accepted":true,"reason":"fn leaked_secret_snippet() {} Alice Secret"}"#
+                        .to_string(),
+                ),
+                at: ts_in + 300,
+            })
+            .await
+            .expect("audit bypass");
+    });
+
+    // Inverted period must fail.
+    let bad = Command::new(fogline_bin())
+        .arg("report")
+        .arg(&repo_dir)
+        .args(["--format", "csv", "--out"])
+        .arg(&csv_path)
+        .args(["--db"])
+        .arg(&db_path)
+        .args(["--since", "2026-12-10", "--until", "2026-12-01"])
+        .output()
+        .expect("run report bad period");
+    assert!(!bad.status.success());
+
+    let csv_out = Command::new(fogline_bin())
+        .arg("report")
+        .arg(&repo_dir)
+        .args(["--format", "csv", "--out"])
+        .arg(&csv_path)
+        .args(["--db"])
+        .arg(&db_path)
+        .args(["--since", "2026-12-01", "--until", "2026-12-10", "--repo", "acme/api"])
+        .output()
+        .expect("run report csv");
+    assert!(csv_out.status.success(), "{}", String::from_utf8_lossy(&csv_out.stderr));
+
+    let pdf_out = Command::new(fogline_bin())
+        .arg("report")
+        .arg(&repo_dir)
+        .args(["--format", "pdf", "--out"])
+        .arg(&pdf_path)
+        .args(["--db"])
+        .arg(&db_path)
+        .args(["--since", "2026-12-01", "--until", "2026-12-10", "--repo", "acme/api"])
+        .output()
+        .expect("run report pdf");
+    assert!(pdf_out.status.success(), "{}", String::from_utf8_lossy(&pdf_out.stderr));
+
+    let csv = fs::read_to_string(&csv_path).expect("read csv");
+    assert!(csv.contains("summary,acme-api"));
+    assert!(csv.contains("ai_lines,ai_lines,40"));
+    assert!(csv.contains("human_lines,human_lines,40"));
+    assert!(csv.contains("unknown_lines,unknown_lines,20"));
+    assert!(csv.contains("gate_bypasses_accepted,gate_bypasses_accepted,1"));
+    assert!(csv.contains("self_checks_completed,self_checks_completed,1"));
+    assert!(csv.contains("src/payments"));
+    assert!(csv.contains("actor:"));
+    assert!(!csv.contains("999"), "out-of-period commit leaked into CSV");
+
+    let pdf_bytes = fs::read(&pdf_path).expect("read pdf");
+    let page_count = verify_pdf_xref(&pdf_bytes);
+    assert_eq!(page_count, 1);
+    let pdf_text = String::from_utf8_lossy(&pdf_bytes);
+    assert!(pdf_text.contains("src/payments"));
+    assert!(pdf_text.contains("gate_bypass"));
+    assert!(pdf_text.contains("actor:"));
+
+    // Extract all rendered PDF text literals `(...) Tj` so graphics RGB floats (like `0.950 rg`)
+    // do not false-positive while any rendered individual score is still caught.
+    let mut pdf_rendered_text = String::new();
+    let mut rest = pdf_text.as_ref();
+    while let Some(tj_idx) = rest.find(") Tj") {
+        let before = &rest[..tj_idx];
+        if let Some(open_idx) = before.rfind('(') {
+            pdf_rendered_text.push_str(&before[open_idx + 1..]);
+            pdf_rendered_text.push('\n');
+        }
+        rest = &rest[tj_idx + 4..];
+    }
+
+    // Non-negotiable privacy check: neither CSV nor PDF leaks names, emails, individual scores,
+    // self-check answers, or source code snippets.
+    for (label, content) in
+        [("csv", csv.as_str()), ("pdf rendered text", pdf_rendered_text.as_str())]
+    {
+        let lower = content.to_lowercase();
+        for needle in [
+            "alice secret",
+            "bob secret",
+            "alice.secret@example.com",
+            "bob.secret@example.com",
+            "mem-alice",
+            "mem-bob",
+            "0.95",
+            "0.12",
+            "best_score",
+            "super_private_self_check_answer",
+            "private_feedback",
+            "leaked_secret_snippet",
+        ] {
+            assert!(!lower.contains(needle), "{label} leaked `{needle}`");
+        }
+    }
+    let pdf_raw_lower = pdf_text.to_lowercase();
+    for needle in [
+        "alice secret",
+        "bob secret",
+        "alice.secret@example.com",
+        "bob.secret@example.com",
+        "mem-alice",
+        "mem-bob",
+        "best_score",
+        "super_private_self_check_answer",
+        "private_feedback",
+        "leaked_secret_snippet",
+    ] {
+        assert!(!pdf_raw_lower.contains(needle), "pdf raw bytes leaked `{needle}`");
+    }
+}
+
+#[test]
+fn report_pdf_paginates_more_than_fifty_modules_with_valid_xref() {
+    use fogline_store::{ModuleRecord, RepoRecord};
+
+    let dir = TempDir::new("compliance-multipage");
+    let repo_dir = dir.path.join("big-repo");
+    fs::create_dir_all(&repo_dir).expect("mkdir repo");
+    let db_path = dir.path.join("fogline.db");
+    let pdf_path = dir.path.join("big.pdf");
+    let canonical = repo_dir.canonicalize().expect("canonicalize").to_string_lossy().into_owned();
+    let repo_id = "repo:big-repo:mp01";
+
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+    rt.block_on(async {
+        let store = SqliteStore::open_path(&db_path).await.expect("open db");
+        store
+            .upsert_repo(&RepoRecord {
+                id: repo_id.to_string(),
+                root_path: canonical,
+                name: "big-repo".to_string(),
+                default_branch: "main".to_string(),
+                deployment_mode: "ci_only".to_string(),
+            })
+            .await
+            .expect("repo");
+        for i in 0..55_u32 {
+            store
+                .upsert_module(&ModuleRecord {
+                    id: format!("mod-{i:03}"),
+                    repo_id: repo_id.to_string(),
+                    root_path: format!("services/svc-{i:03}"),
+                    name: format!("svc-{i:03}"),
+                    language: "rust".to_string(),
+                    criticality: if i % 3 == 0 { 0.7 } else { 0.2 },
+                    criticality_inputs_json: "{}".to_string(),
+                    line_count: 100,
+                    fan_in: 1,
+                })
+                .await
+                .expect("module");
+        }
+    });
+
+    let out = Command::new(fogline_bin())
+        .arg("report")
+        .arg(&repo_dir)
+        .args(["--format", "pdf", "--out"])
+        .arg(&pdf_path)
+        .args(["--db"])
+        .arg(&db_path)
+        .args(["--days", "30"])
+        .output()
+        .expect("run report pdf");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
+    let pdf_bytes = fs::read(&pdf_path).expect("read pdf");
+    let pages = verify_pdf_xref(&pdf_bytes);
+    assert!(pages >= 2, "expected multi-page PDF for 55 modules, got {pages}");
+    let text = String::from_utf8_lossy(&pdf_bytes);
+    assert!(text.contains("services/svc-054"));
 }
