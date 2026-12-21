@@ -172,30 +172,9 @@ enum Command {
         #[arg(long)]
         api_url: Option<String>,
     },
-    /// Render or send a team-level weekly Slack digest respecting quiet hours and working week.
-    Digest {
-        /// Repository root path.
-        #[arg(default_value = ".")]
-        path: PathBuf,
-        /// Months of history to scan (`0` reads full history).
-        #[arg(long, default_value_t = 12)]
-        months: u32,
-        /// Path to an explicit `.fogline.yml` policy file.
-        #[arg(long)]
-        policy: Option<PathBuf>,
-        /// Environment variable holding the Slack incoming webhook URL.
-        #[arg(long, default_value = "FOGLINE_SLACK_WEBHOOK_URL")]
-        webhook_env: String,
-        /// Print the Slack Block Kit JSON payload without sending an HTTP request.
-        #[arg(long)]
-        dry_run: bool,
-        /// Override current Unix timestamp (seconds since epoch) for scheduling checks.
-        #[arg(long)]
-        now_unix: Option<i64>,
-        /// Send even when outside the working week or inside quiet hours.
-        #[arg(long)]
-        force: bool,
-    },
+    /// Render or send a team-level weekly Slack, Microsoft Teams, or Discord digest respecting
+    /// quiet hours and working week.
+    Digest(digest::DigestCliArgs),
     /// Validate, explain, or simulate the team policy in `.fogline.yml`.
     Policy {
         #[command(subcommand)]
@@ -321,17 +300,7 @@ fn main() -> ExitCode {
             llm_base_url,
             link_only,
         })),
-        Command::Digest { path, months, policy, webhook_env, dry_run, now_unix, force } => {
-            exit_from(digest::run_digest_command(&digest::DigestCliArgs {
-                path,
-                months,
-                policy_file: policy,
-                webhook_env,
-                dry_run,
-                now_unix,
-                force,
-            }))
-        }
+        Command::Digest(args) => exit_from(digest::run_digest_command(&args)),
         Command::Mcp(args) => exit_from(mcp_cmd::run_mcp_command(&args)),
         Command::Hook(args) => exit_from(hook::run_hook_command(&args)),
     }

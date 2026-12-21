@@ -4,6 +4,7 @@
 
 mod action_common;
 pub mod azure_devops;
+pub mod bitbucket;
 mod error;
 pub mod github;
 pub mod gitlab;

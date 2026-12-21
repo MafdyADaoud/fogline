@@ -1,5 +1,6 @@
 //! Full cross-platform parity and security test suite across GitHub, GitLab (cloud & server),
-//! and Azure DevOps (Services cloud & on-prem Server) in both App and Action modes.
+//! Azure DevOps (Services cloud & on-prem Server), and Bitbucket (Cloud & Data Center) in both
+//! App and Action modes.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,6 +14,10 @@ use fogline_core::policy::Platform;
 use fogline_platforms::azure_devops::{
     AzureDevOpsActionAdapter, AzureDevOpsActionConfig, AzureDevOpsAppAdapter, AzureDevOpsAppConfig,
     AzureDevOpsAppPermissions, AzureDevOpsAuth, verify_azure_devops_webhook_secret,
+};
+use fogline_platforms::bitbucket::{
+    BitbucketActionAdapter, BitbucketActionConfig, BitbucketAppAdapter, BitbucketAppConfig,
+    BitbucketAppPermissions, BitbucketAuth, BitbucketFlavor, verify_bitbucket_webhook_signature,
 };
 use fogline_platforms::github::{
     GitHubActionAdapter, GitHubActionConfig, GitHubAppAdapter, GitHubAppConfig,
@@ -733,7 +738,338 @@ fn ado_pr_json(base_sha: &str, head_sha: &str) -> Value {
 }
 
 // ---------------------------------------------------------------------------
-// Parity tests: GitHub, GitLab Cloud/Server, Azure DevOps Cloud/Server
+// Bitbucket Cloud (2.0) and Data Center / Server (1.0) mock transports
+// ---------------------------------------------------------------------------
+
+fn bb_unified_diff() -> String {
+    [
+        "diff --git a/src/payments.rs b/src/payments.rs",
+        "new file mode 100644",
+        "--- /dev/null",
+        "+++ b/src/payments.rs",
+        "@@ -0,0 +1,2 @@",
+        &format!("+// {SENTINEL_CODE}"),
+        "+pub fn charge() -> u64 { 10 }",
+        "diff --git a/src/old.rs b/src/old.rs",
+        "deleted file mode 100644",
+        "--- a/src/old.rs",
+        "+++ /dev/null",
+        "@@ -1 +0,0 @@",
+        "-pub fn legacy() {}",
+        "diff --git a/src/lib.rs b/src/renamed_lib.rs",
+        "similarity index 80%",
+        "rename from src/lib.rs",
+        "rename to src/renamed_lib.rs",
+        "--- a/src/lib.rs",
+        "+++ b/src/renamed_lib.rs",
+        "@@ -1,4 +1,4 @@",
+        " pub fn keep1() -> u32 { 1 }",
+        " pub fn keep2() -> u32 { 2 }",
+        " pub fn keep3() -> u32 { 3 }",
+        "-pub fn base() -> u32 { 1 }",
+        "+pub fn base() -> u32 { 2 }",
+        "",
+    ]
+    .join("\n")
+}
+
+struct MockBitbucketCloudState {
+    base_sha: String,
+    head_sha: String,
+    comments: Vec<Value>,
+    next_id: u64,
+    requests: Vec<HttpRequest>,
+    extra_participants: Vec<Value>,
+}
+
+#[derive(Clone)]
+struct MockBitbucketCloudTransport {
+    base_prefix: String,
+    state: Arc<Mutex<MockBitbucketCloudState>>,
+}
+
+impl MockBitbucketCloudTransport {
+    fn new(base_prefix: &str, base_sha: String, head_sha: String) -> Self {
+        let human_comment = json!({
+            "id": 1,
+            "user": { "nickname": "mallory", "account_id": "50", "type": "user" },
+            "content": { "raw": format!("{MARKER}\nHuman comment quoting marker") },
+            "deleted": false
+        });
+        let state = MockBitbucketCloudState {
+            base_sha,
+            head_sha,
+            comments: vec![human_comment],
+            next_id: 400,
+            requests: Vec::new(),
+            extra_participants: Vec::new(),
+        };
+        Self { base_prefix: base_prefix.to_string(), state: Arc::new(Mutex::new(state)) }
+    }
+
+    fn requests(&self) -> Vec<HttpRequest> {
+        self.state.lock().expect("lock").requests.clone()
+    }
+}
+
+impl HttpTransport for MockBitbucketCloudTransport {
+    fn send(&self, req: HttpRequest) -> TransportFuture<'_> {
+        let prefix = self.base_prefix.clone();
+        Box::pin(async move {
+            let mut g = self.state.lock().expect("lock");
+            g.requests.push(req.clone());
+            let path = req.url.strip_prefix(&prefix).unwrap_or(req.url.as_str());
+            Ok(dispatch_bb_cloud(&mut g, req.method, path, &req))
+        })
+    }
+}
+
+fn dispatch_bb_cloud(
+    g: &mut MockBitbucketCloudState,
+    method: HttpMethod,
+    path: &str,
+    req: &HttpRequest,
+) -> HttpResponse {
+    let no_query = path.split('?').next().unwrap_or(path);
+    let pr_base = "/repositories/acme/app/pullrequests/42";
+    if method == HttpMethod::Get && no_query == pr_base {
+        return ok_json(&bb_cloud_pr_json(&g.base_sha, &g.head_sha, &g.extra_participants));
+    }
+    if method == HttpMethod::Get && no_query == format!("{pr_base}/diffstat") {
+        return ok_json(&json!({
+            "values": [
+                { "status": "added", "new": { "path": "src/payments.rs" }, "lines_added": 2, "lines_removed": 0 },
+                { "status": "removed", "old": { "path": "src/old.rs" }, "lines_added": 0, "lines_removed": 1 },
+                { "status": "renamed", "old": { "path": "src/lib.rs" }, "new": { "path": "src/renamed_lib.rs" }, "lines_added": 1, "lines_removed": 1 }
+            ]
+        }));
+    }
+    if method == HttpMethod::Get && no_query == format!("{pr_base}/diff") {
+        return HttpResponse { status: 200, headers: Vec::new(), body: bb_unified_diff() };
+    }
+    if method == HttpMethod::Get && no_query == format!("{pr_base}/comments") {
+        return ok_json(&json!({ "values": g.comments.clone() }));
+    }
+    if method == HttpMethod::Post && no_query == format!("{pr_base}/comments") {
+        let payload = parse_body(req);
+        g.next_id += 1;
+        let created = json!({
+            "id": g.next_id,
+            "user": { "nickname": "fogline-bot", "account_id": "99", "type": "app_user" },
+            "content": { "raw": payload["content"]["raw"] },
+            "deleted": false
+        });
+        g.comments.push(created.clone());
+        return ok_json(&created);
+    }
+    if method == HttpMethod::Put && no_query.starts_with(&format!("{pr_base}/comments/")) {
+        let id: u64 = no_query.rsplit('/').next().expect("id").parse().expect("u64");
+        let payload = parse_body(req);
+        let item =
+            g.comments.iter_mut().find(|c| c["id"].as_u64() == Some(id)).expect("comment exists");
+        item["content"]["raw"] = payload["content"]["raw"].clone();
+        return ok_json(&item.clone());
+    }
+    if method == HttpMethod::Post
+        && no_query == format!("/repositories/acme/app/commit/{}/statuses/build", g.head_sha)
+    {
+        let payload = parse_body(req);
+        return ok_json(
+            &json!({ "key": payload["key"], "state": payload["state"], "url": payload["url"] }),
+        );
+    }
+    let src_prefix = "/repositories/acme/app/src/";
+    if method == HttpMethod::Get && no_query.starts_with(src_prefix) {
+        let rest = no_query.strip_prefix(src_prefix).unwrap_or("");
+        let (git_ref, file_path) = rest.split_once('/').unwrap_or(("", ""));
+        return match (file_path, git_ref) {
+            (".fogline.yml", _) => {
+                HttpResponse { status: 200, headers: Vec::new(), body: POLICY_YML.to_string() }
+            }
+            ("src/old.rs", r) if r == g.base_sha => {
+                HttpResponse { status: 200, headers: Vec::new(), body: OLD_RS.to_string() }
+            }
+            _ => not_found(),
+        };
+    }
+    not_found()
+}
+
+fn bb_cloud_pr_json(base_sha: &str, head_sha: &str, extra_participants: &[Value]) -> Value {
+    let mut participants = vec![json!({
+        "user": { "nickname": "bob", "account_id": "2", "type": "user" },
+        "state": "approved",
+        "approved": true
+    })];
+    participants.extend(extra_participants.iter().cloned());
+    json!({
+        "id": 42,
+        "title": "feat: harden payment validation",
+        "description": "Adds boundary checks",
+        "state": "OPEN",
+        "author": { "nickname": "alice", "account_id": "1", "type": "user" },
+        "destination": { "branch": { "name": "main" }, "commit": { "hash": base_sha } },
+        "source": { "branch": { "name": "feat/payments" }, "commit": { "hash": head_sha } },
+        "links": { "html": { "href": "https://bitbucket.org/acme/app/pull-requests/42" } },
+        "participants": participants
+    })
+}
+
+struct MockBitbucketDcState {
+    base_sha: String,
+    head_sha: String,
+    comments: Vec<Value>,
+    next_id: u64,
+    requests: Vec<HttpRequest>,
+    extra_reviewers: Vec<Value>,
+}
+
+#[derive(Clone)]
+struct MockBitbucketDcTransport {
+    base_prefix: String,
+    state: Arc<Mutex<MockBitbucketDcState>>,
+}
+
+impl MockBitbucketDcTransport {
+    fn new(base_prefix: &str, base_sha: String, head_sha: String) -> Self {
+        let human_comment = json!({
+            "id": 1,
+            "version": 0,
+            "author": { "id": 50, "name": "mallory", "slug": "mallory", "type": "NORMAL" },
+            "text": format!("{MARKER}\nHuman comment quoting marker")
+        });
+        let state = MockBitbucketDcState {
+            base_sha,
+            head_sha,
+            comments: vec![human_comment],
+            next_id: 500,
+            requests: Vec::new(),
+            extra_reviewers: Vec::new(),
+        };
+        Self { base_prefix: base_prefix.to_string(), state: Arc::new(Mutex::new(state)) }
+    }
+
+    fn requests(&self) -> Vec<HttpRequest> {
+        self.state.lock().expect("lock").requests.clone()
+    }
+}
+
+impl HttpTransport for MockBitbucketDcTransport {
+    fn send(&self, req: HttpRequest) -> TransportFuture<'_> {
+        let prefix = self.base_prefix.clone();
+        Box::pin(async move {
+            let mut g = self.state.lock().expect("lock");
+            g.requests.push(req.clone());
+            let path = req.url.strip_prefix(&prefix).unwrap_or(req.url.as_str());
+            Ok(dispatch_bb_dc(&mut g, req.method, path, &req))
+        })
+    }
+}
+
+fn dispatch_bb_dc(
+    g: &mut MockBitbucketDcState,
+    method: HttpMethod,
+    path: &str,
+    req: &HttpRequest,
+) -> HttpResponse {
+    let no_query = path.split('?').next().unwrap_or(path);
+    let pr_base = "/projects/acme/repos/app/pull-requests/42";
+    if method == HttpMethod::Get && no_query == pr_base {
+        return ok_json(&bb_dc_pr_json(&g.base_sha, &g.head_sha, &g.extra_reviewers));
+    }
+    if method == HttpMethod::Get && no_query == format!("{pr_base}/changes") {
+        return ok_json(&json!({
+            "isLastPage": true,
+            "values": [
+                { "type": "ADD", "path": { "toString": "src/payments.rs" } },
+                { "type": "DELETE", "path": { "toString": "src/old.rs" } },
+                { "type": "MOVE", "srcPath": { "toString": "src/lib.rs" }, "path": { "toString": "src/renamed_lib.rs" } }
+            ]
+        }));
+    }
+    if method == HttpMethod::Get && no_query == format!("{pr_base}/diff") {
+        return HttpResponse { status: 200, headers: Vec::new(), body: bb_unified_diff() };
+    }
+    if method == HttpMethod::Get && no_query == format!("{pr_base}/activities") {
+        let values: Vec<Value> =
+            g.comments.iter().map(|c| json!({ "action": "COMMENTED", "comment": c })).collect();
+        return ok_json(&json!({ "isLastPage": true, "values": values }));
+    }
+    if method == HttpMethod::Post && no_query == format!("{pr_base}/comments") {
+        let payload = parse_body(req);
+        g.next_id += 1;
+        let created = json!({
+            "id": g.next_id,
+            "version": 0,
+            "author": { "id": 99, "name": "fogline-bot", "slug": "fogline-bot", "type": "BOT" },
+            "text": payload["text"]
+        });
+        g.comments.push(created.clone());
+        return ok_json(&created);
+    }
+    if method == HttpMethod::Put && no_query.starts_with(&format!("{pr_base}/comments/")) {
+        let id: u64 = no_query.rsplit('/').next().expect("id").parse().expect("u64");
+        let payload = parse_body(req);
+        let item =
+            g.comments.iter_mut().find(|c| c["id"].as_u64() == Some(id)).expect("comment exists");
+        assert_eq!(item["version"], payload["version"], "version must match for DC PUT");
+        item["text"] = payload["text"].clone();
+        item["version"] = json!(item["version"].as_u64().unwrap_or(0) + 1);
+        return ok_json(&item.clone());
+    }
+    if method == HttpMethod::Post
+        && no_query == format!("/projects/acme/repos/app/commits/{}/builds", g.head_sha)
+    {
+        let payload = parse_body(req);
+        return ok_json(
+            &json!({ "key": payload["key"], "state": payload["state"], "url": payload["url"] }),
+        );
+    }
+    let raw_prefix = "/projects/acme/repos/app/raw/";
+    if method == HttpMethod::Get && no_query.starts_with(raw_prefix) {
+        let file_path = no_query.strip_prefix(raw_prefix).unwrap_or("");
+        let parsed = Url::parse(&req.url).expect("url");
+        let at = parsed
+            .query_pairs()
+            .find(|(k, _)| k == "at")
+            .map(|(_, v)| v.into_owned())
+            .unwrap_or_default();
+        return match (file_path, at.as_str()) {
+            (".fogline.yml", _) => {
+                HttpResponse { status: 200, headers: Vec::new(), body: POLICY_YML.to_string() }
+            }
+            ("src/old.rs", r) if r == g.base_sha => {
+                HttpResponse { status: 200, headers: Vec::new(), body: OLD_RS.to_string() }
+            }
+            _ => not_found(),
+        };
+    }
+    not_found()
+}
+
+fn bb_dc_pr_json(base_sha: &str, head_sha: &str, extra_reviewers: &[Value]) -> Value {
+    let mut reviewers = vec![json!({
+        "user": { "id": 2, "name": "bob", "slug": "bob", "type": "NORMAL" },
+        "approved": true,
+        "status": "APPROVED"
+    })];
+    reviewers.extend(extra_reviewers.iter().cloned());
+    json!({
+        "id": 42,
+        "title": "feat: harden payment validation",
+        "description": "Adds boundary checks",
+        "state": "OPEN",
+        "author": { "user": { "id": 1, "name": "alice", "slug": "alice", "type": "NORMAL" } },
+        "toRef": { "id": "refs/heads/main", "displayId": "main", "latestCommit": base_sha },
+        "fromRef": { "id": "refs/heads/feat/payments", "displayId": "feat/payments", "latestCommit": head_sha },
+        "links": { "self": [{ "href": "https://bitbucket.corp.local/projects/acme/repos/app/pull-requests/42" }] },
+        "reviewers": reviewers
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Parity tests: GitHub, GitLab Cloud/Server, Azure DevOps Cloud/Server,
+// Bitbucket Cloud/Data Center
 // ---------------------------------------------------------------------------
 
 async fn verify_github_parity(
@@ -858,22 +1194,72 @@ async fn verify_ado_cloud_parity(
     app_files
 }
 
+async fn verify_bitbucket_cloud_parity(
+    dir: &TempDir,
+    ws: &Path,
+    repo: &RepoRef,
+    base_sha: &str,
+    head_sha: &str,
+) -> Vec<ChangedFile> {
+    let base = "https://api.bitbucket.org/2.0";
+    let event = dir.path.join("bb_cloud_event.json");
+    fs::write(
+        &event,
+        json!({ "pullrequest": bb_cloud_pr_json(base_sha, head_sha, &[]) }).to_string(),
+    )
+    .expect("bb cloud event");
+    let app = BitbucketAppAdapter::with_transport(
+        BitbucketAppConfig::cloud("bb-tok"),
+        MockBitbucketCloudTransport::new(base, base_sha.to_string(), head_sha.to_string()),
+    );
+    let action_tx =
+        MockBitbucketCloudTransport::new(base, base_sha.to_string(), head_sha.to_string());
+    let action = BitbucketActionAdapter::with_transport(
+        BitbucketActionConfig {
+            token: "bb-act".into(),
+            auth: BitbucketAuth::Bearer,
+            flavor: BitbucketFlavor::Cloud,
+            api_base_url: base.into(),
+            repository: repo.clone(),
+            workspace_dir: ws.to_path_buf(),
+            event_path: Some(event),
+            pull_request_id: Some(42),
+            source_branch: Some("feat/payments".into()),
+            target_branch: Some("main".into()),
+            base_sha: Some(base_sha.to_string()),
+            head_sha: Some(head_sha.to_string()),
+            bot_username: None,
+        },
+        action_tx.clone(),
+    )
+    .expect("bb cloud action");
+    let app_files =
+        run_core_parity_suite(&app, Platform::Bitbucket, AdapterMode::App, repo, 42, 1).await;
+    let act_files =
+        run_core_parity_suite(&action, Platform::Bitbucket, AdapterMode::Action, repo, 42, 1).await;
+    assert_eq!(app_files, act_files);
+    assert_no_code_egress(&action_tx.requests(), &format!("{base}/"));
+    app_files
+}
+
 #[tokio::test]
-async fn full_parity_across_github_gitlab_and_azure_devops() {
+async fn full_parity_across_github_gitlab_azure_devops_and_bitbucket() {
     let (dir, ws, base_sha, head_sha) = setup_git_workspace("all");
     let repo = RepoRef::parse("acme/app").expect("repo");
 
     let github_files = verify_github_parity(&dir, &ws, &repo, &base_sha, &head_sha).await;
     let gitlab_files = verify_gitlab_cloud_parity(&dir, &ws, &repo, &base_sha, &head_sha).await;
     let ado_files = verify_ado_cloud_parity(&dir, &ws, &repo, &base_sha, &head_sha).await;
+    let bb_files = verify_bitbucket_cloud_parity(&dir, &ws, &repo, &base_sha, &head_sha).await;
 
     assert_eq!(gitlab_files, github_files);
     assert_eq!(ado_files, github_files);
+    assert_eq!(bb_files, github_files);
 }
 
 #[tokio::test]
 async fn self_managed_gitlab_and_onprem_azure_devops_server_parity() {
-    let (_dir, _ws, base_sha, head_sha) = setup_git_workspace("servers");
+    let (dir, ws, base_sha, head_sha) = setup_git_workspace("servers");
     let repo = RepoRef::parse("acme/app").expect("repo");
 
     // Self-managed GitLab Server with nested subgroup namespace `acme/platform/app`.
@@ -903,7 +1289,7 @@ async fn self_managed_gitlab_and_onprem_azure_devops_server_parity() {
 
     // On-prem Azure DevOps Server (TFS collection URL) with PAT Basic auth.
     let ado_server = "https://tfs.corp.local/DefaultCollection/app/_apis";
-    let ado_tx = MockAdoTransport::new(ado_server, base_sha, head_sha);
+    let ado_tx = MockAdoTransport::new(ado_server, base_sha.clone(), head_sha.clone());
     let ado_app = AzureDevOpsAppAdapter::with_transport(
         AzureDevOpsAppConfig::new("ado-pat")
             .with_api_base_url(ado_server)
@@ -921,6 +1307,61 @@ async fn self_managed_gitlab_and_onprem_azure_devops_server_parity() {
             .iter()
             .all(|r| r.headers.iter().any(|(k, v)| k == "Authorization" && v == &expected_basic))
     );
+
+    // Self-hosted Bitbucket Data Center / Server (REST API 1.0) in App & Action modes.
+    let bb_server = "https://bitbucket.corp.local/rest/api/1.0";
+    let bb_tx = MockBitbucketDcTransport::new(bb_server, base_sha.clone(), head_sha.clone());
+    let bb_app = BitbucketAppAdapter::with_transport(
+        BitbucketAppConfig::data_center(bb_server, "bb-dc-pass")
+            .with_auth(BitbucketAuth::Basic { username: "fogline-bot".into() })
+            .with_bot_username("fogline-bot"),
+        bb_tx.clone(),
+    );
+    let bb_app_files =
+        run_core_parity_suite(&bb_app, Platform::Bitbucket, AdapterMode::App, &repo, 42, 1).await;
+    assert!(bb_tx.requests().iter().all(|r| r.url.starts_with(bb_server)));
+    let expected_bb_basic = format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode("fogline-bot:bb-dc-pass")
+    );
+    assert!(
+        bb_tx.requests().iter().all(|r| r
+            .headers
+            .iter()
+            .any(|(k, v)| k == "Authorization" && v == &expected_bb_basic))
+    );
+
+    let bb_event = dir.path.join("bb_dc_event.json");
+    fs::write(
+        &bb_event,
+        json!({ "pullRequest": bb_dc_pr_json(&base_sha, &head_sha, &[]) }).to_string(),
+    )
+    .expect("bb dc event");
+    let bb_act_tx = MockBitbucketDcTransport::new(bb_server, base_sha, head_sha);
+    let bb_action = BitbucketActionAdapter::with_transport(
+        BitbucketActionConfig {
+            token: "bb-dc-act".into(),
+            auth: BitbucketAuth::Bearer,
+            flavor: BitbucketFlavor::DataCenter,
+            api_base_url: bb_server.into(),
+            repository: repo.clone(),
+            workspace_dir: ws.clone(),
+            event_path: Some(bb_event),
+            pull_request_id: Some(42),
+            source_branch: Some("feat/payments".into()),
+            target_branch: Some("main".into()),
+            base_sha: None,
+            head_sha: None,
+            bot_username: Some("fogline-bot".into()),
+        },
+        bb_act_tx.clone(),
+    )
+    .expect("bb dc action");
+    let bb_act_files =
+        run_core_parity_suite(&bb_action, Platform::Bitbucket, AdapterMode::Action, &repo, 42, 1)
+            .await;
+    assert_eq!(bb_app_files, bb_act_files);
+    assert_no_code_egress(&bb_act_tx.requests(), &format!("{bb_server}/"));
 }
 
 #[tokio::test]
@@ -974,12 +1415,12 @@ async fn action_modes_perform_zero_network_reads_and_block_egress() {
             api_base_url: "https://dev.azure.com/acme/app/_apis".into(),
             repository: repo.clone(),
             repository_name: "app".into(),
-            workspace_dir: ws,
+            workspace_dir: ws.clone(),
             event_path: None,
             pull_request_id: Some(42),
             source_branch: Some("refs/heads/feat/payments".into()),
             target_branch: Some("refs/heads/main".into()),
-            base_sha: Some(base_sha),
+            base_sha: Some(base_sha.clone()),
             head_sha: Some(head_sha.clone()),
             bot_identity: None,
         },
@@ -996,6 +1437,8 @@ async fn action_modes_perform_zero_network_reads_and_block_egress() {
     assert!(ado_code.contains(SENTINEL_CODE));
     assert!(ado_tx.requests().is_empty(), "ADO Action must make zero HTTP calls for reads");
 
+    assert_bitbucket_action_zero_reads(&repo, &pr_ref, ws, base_sha, head_sha).await;
+
     // Egress guard blocks both foreign hosts AND sibling path prefix confusion (`/api/v40/...`).
     let guard = ActionEgressGuard::new("https://gitlab.com/api/v4", gl_tx).expect("guard");
     for bad_url in ["https://evil.example.com/steal", "https://gitlab.com/api/v40/projects"] {
@@ -1011,6 +1454,48 @@ async fn action_modes_perform_zero_network_reads_and_block_egress() {
         assert!(matches!(err, PlatformError::EgressBlocked { .. }));
     }
     let _ = dir;
+}
+
+async fn assert_bitbucket_action_zero_reads(
+    repo: &RepoRef,
+    pr_ref: &PullRequestRef,
+    ws: PathBuf,
+    base_sha: String,
+    head_sha: String,
+) {
+    let bb_tx = MockBitbucketCloudTransport::new(
+        "https://api.bitbucket.org/2.0",
+        base_sha.clone(),
+        head_sha.clone(),
+    );
+    let bb_action = BitbucketActionAdapter::with_transport(
+        BitbucketActionConfig {
+            token: "bb-tok".into(),
+            auth: BitbucketAuth::Bearer,
+            flavor: BitbucketFlavor::Cloud,
+            api_base_url: "https://api.bitbucket.org/2.0".into(),
+            repository: repo.clone(),
+            workspace_dir: ws,
+            event_path: None,
+            pull_request_id: Some(42),
+            source_branch: Some("feat/payments".into()),
+            target_branch: Some("main".into()),
+            base_sha: Some(base_sha),
+            head_sha: Some(head_sha.clone()),
+            bot_username: None,
+        },
+        bb_tx.clone(),
+    )
+    .expect("bb action");
+    let _ = bb_action.get_pull_request(pr_ref).await.expect("bb pr");
+    assert_eq!(bb_action.list_changed_files(pr_ref).await.expect("bb files").len(), 3);
+    let bb_code = bb_action
+        .get_file_content(repo, &head_sha, "src/payments.rs")
+        .await
+        .expect("bb file")
+        .expect("exists");
+    assert!(bb_code.contains(SENTINEL_CODE));
+    assert!(bb_tx.requests().is_empty(), "Bitbucket Action must make zero HTTP calls for reads");
 }
 
 #[tokio::test]
@@ -1187,4 +1672,128 @@ fn webhooks_bypass_parser_and_least_privilege_manifests() {
     assert_eq!(GitHubAppPermissions::least_privilege().contents, "read");
     assert_eq!(GitLabAppPermissions::least_privilege().repository, "read_repository");
     assert_eq!(AzureDevOpsAppPermissions::least_privilege().code, "vso.code");
+    assert_eq!(BitbucketAppPermissions::least_privilege().repository, "repository");
+
+    // Bitbucket X-Hub-Signature HMAC-SHA256
+    let bb_secret = b"bb_webhook_secret";
+    let mut bb_mac = Hmac::<Sha256>::new_from_slice(bb_secret).expect("key");
+    bb_mac.update(payload);
+    let bb_header = format!("sha256={}", hex::encode(bb_mac.finalize().into_bytes()));
+    verify_bitbucket_webhook_signature(bb_secret, payload, &bb_header).expect("valid bb webhook");
+    assert!(verify_bitbucket_webhook_signature(b"", payload, &bb_header).is_err());
+    assert!(verify_bitbucket_webhook_signature(bb_secret, payload, "sha1=deadbeef").is_err());
+    assert!(verify_bitbucket_webhook_signature(bb_secret, payload, "sha256=not-hex").is_err());
+    assert!(verify_bitbucket_webhook_signature(bb_secret, payload, "sha256=deadbeef").is_err());
+    assert!(verify_bitbucket_webhook_signature(b"wrong_secret", payload, &bb_header).is_err());
+}
+
+#[tokio::test]
+async fn bitbucket_reviews_and_pagination_security() {
+    struct OffOriginNextTx(Arc<Mutex<u32>>);
+    impl HttpTransport for OffOriginNextTx {
+        fn send(&self, _req: HttpRequest) -> TransportFuture<'_> {
+            let calls = Arc::clone(&self.0);
+            Box::pin(async move {
+                *calls.lock().expect("lock") += 1;
+                Ok(ok_json(&json!({
+                    "values": [],
+                    "next": "https://evil.example.com/2.0/comments?page=2"
+                })))
+            })
+        }
+    }
+
+    struct DcPagedCommentsTx(Arc<Mutex<u32>>);
+    impl HttpTransport for DcPagedCommentsTx {
+        fn send(&self, req: HttpRequest) -> TransportFuture<'_> {
+            let calls = Arc::clone(&self.0);
+            Box::pin(async move {
+                let mut n = calls.lock().expect("lock");
+                *n += 1;
+                if *n == 1 {
+                    Ok(ok_json(&json!({
+                        "isLastPage": false,
+                        "nextPageStart": 10,
+                        "values": [{
+                            "action": "COMMENTED",
+                            "comment": { "id": 1, "version": 0, "author": { "id": 1, "name": "alice" }, "text": "first" }
+                        }]
+                    })))
+                } else {
+                    assert!(req.url.contains("start=10"));
+                    Ok(ok_json(&json!({
+                        "isLastPage": true,
+                        "values": [{
+                            "action": "COMMENTED",
+                            "comment": { "id": 2, "version": 0, "author": { "id": 2, "name": "bob" }, "text": "second" }
+                        }]
+                    })))
+                }
+            })
+        }
+    }
+
+    let (_dir, _ws, base_sha, head_sha) = setup_git_workspace("bb-extra");
+    let repo = RepoRef::parse("acme/app").expect("repo");
+    let pr_ref = PullRequestRef { repo, number: 42 };
+
+    // Cloud participant changes_requested
+    let cloud_tx = MockBitbucketCloudTransport::new(
+        "https://api.bitbucket.org/2.0",
+        base_sha.clone(),
+        head_sha.clone(),
+    );
+    cloud_tx.state.lock().expect("lock").extra_participants.push(json!({
+        "user": { "nickname": "carol", "account_id": "3", "type": "user" },
+        "state": "changes_requested",
+        "approved": false
+    }));
+    let cloud = BitbucketAppAdapter::with_transport(BitbucketAppConfig::cloud("tok"), cloud_tx);
+    let reviews = cloud.list_reviews(&pr_ref).await.expect("cloud reviews");
+    assert!(reviews.iter().any(|r| r.author_login == "bob" && r.state == ReviewState::Approved));
+    assert!(
+        reviews
+            .iter()
+            .any(|r| r.author_login == "carol" && r.state == ReviewState::ChangesRequested)
+    );
+
+    // Data Center reviewer NEEDS_WORK
+    let dc_tx = MockBitbucketDcTransport::new(
+        "https://bitbucket.corp.local/rest/api/1.0",
+        base_sha,
+        head_sha,
+    );
+    dc_tx.state.lock().expect("lock").extra_reviewers.push(json!({
+        "user": { "id": 3, "name": "carol", "slug": "carol", "type": "NORMAL" },
+        "approved": false,
+        "status": "NEEDS_WORK"
+    }));
+    let dc = BitbucketAppAdapter::with_transport(
+        BitbucketAppConfig::data_center("https://bitbucket.corp.local/rest/api/1.0", "tok"),
+        dc_tx,
+    );
+    let dc_reviews = dc.list_reviews(&pr_ref).await.expect("dc reviews");
+    assert!(dc_reviews.iter().any(|r| r.author_login == "bob" && r.state == ReviewState::Approved));
+    assert!(
+        dc_reviews
+            .iter()
+            .any(|r| r.author_login == "carol" && r.state == ReviewState::ChangesRequested)
+    );
+
+    // Cloud rejects off-origin `next` pagination URL
+    let calls = Arc::new(Mutex::new(0_u32));
+    let off_origin = BitbucketAppAdapter::with_transport(
+        BitbucketAppConfig::cloud("tok"),
+        OffOriginNextTx(Arc::clone(&calls)),
+    );
+    assert!(matches!(off_origin.list_comments(&pr_ref).await, Err(PlatformError::Transport(_))));
+    assert_eq!(*calls.lock().expect("lock"), 1);
+
+    // Data Center follows `nextPageStart` pagination
+    let dc_paged = BitbucketAppAdapter::with_transport(
+        BitbucketAppConfig::data_center("https://bitbucket.corp.local/rest/api/1.0", "tok"),
+        DcPagedCommentsTx(Arc::new(Mutex::new(0))),
+    );
+    let paged_comments = dc_paged.list_comments(&pr_ref).await.expect("dc paged comments");
+    assert_eq!(paged_comments.len(), 2);
 }
