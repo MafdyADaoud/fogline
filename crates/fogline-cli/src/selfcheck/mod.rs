@@ -30,6 +30,7 @@ use tokio::sync::oneshot;
 use crate::llm_env::{LazyEnvProvider, validate_provider_base_url};
 use crate::policy_cmd::{load_policy_file, load_repo_policy_or_default};
 use crate::scan::{repo_id_for, scan_repo_modules};
+use crate::ticket::{TicketClient, resolve_ticket_context};
 
 use self::http::{SelfCheckServerState, serve_self_check};
 use self::service::{CreateSelfCheckRequest, create_self_check_session};
@@ -59,6 +60,8 @@ pub struct CheckCliArgs {
     pub llm_base_url: Option<String>,
     /// Print the signed one-time link and exit without starting the HTTP server.
     pub link_only: bool,
+    /// Optional explicit Jira or Linear ticket key overriding branch/commit auto-detection.
+    pub ticket: Option<String>,
 }
 
 /// Execute `fogline check`.
@@ -74,6 +77,7 @@ pub fn run_check_command(args: &CheckCliArgs) -> Result<()> {
     };
     let policy = resolved.policy;
     validate_provider_base_url(policy.llm.provider, args.llm_base_url.as_deref())?;
+    let ticket_client = TicketClient::from_env()?;
 
     let (diff, changed_files, effective_ref) = read_local_diff(&args.path, &args.base)?;
     if diff.trim().is_empty() {
@@ -92,19 +96,7 @@ pub fn run_check_command(args: &CheckCliArgs) -> Result<()> {
         }
     }
 
-    let secret = match env::var("FOGLINE_SELFCHECK_SECRET").ok().filter(|s| !s.trim().is_empty()) {
-        Some(s) => s,
-        None if args.link_only => {
-            bail!(
-                "--link-only requires FOGLINE_SELFCHECK_SECRET so a server can later verify the \
-                 link and decrypt answers"
-            );
-        }
-        None => random_hex::<32>()?,
-    };
-    let signing_key = LinkSigningKey::from_secret(&secret)?;
-    let enc_key = OrgEncryptionKey::from_secret(&secret)
-        .context("failed to derive encryption key for self_checks")?;
+    let (signing_key, enc_key) = load_check_keys(args.link_only)?;
 
     let member_email = args.member.clone().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| {
         git_user_email(&args.path).unwrap_or_else(|| "local@fogline.local".into())
@@ -139,6 +131,9 @@ pub fn run_check_command(args: &CheckCliArgs) -> Result<()> {
         let now_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0_i64, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+        let ticket =
+            resolve_check_ticket(ticket_client.as_ref(), args.ticket.as_deref(), &args.path)
+                .await?;
 
         let issued = create_self_check_session(
             &store,
@@ -152,6 +147,7 @@ pub fn run_check_command(args: &CheckCliArgs) -> Result<()> {
                 module_ids,
                 diff: truncated_diff,
                 module_context,
+                ticket,
                 base_url,
                 now_secs,
                 ttl_secs: args.ttl_seconds,
@@ -179,6 +175,23 @@ pub fn run_check_command(args: &CheckCliArgs) -> Result<()> {
         let (_tx, rx) = oneshot::channel();
         serve_self_check(listener, state, rx).await
     })
+}
+
+fn load_check_keys(link_only: bool) -> Result<(LinkSigningKey, OrgEncryptionKey)> {
+    let secret = match env::var("FOGLINE_SELFCHECK_SECRET").ok().filter(|s| !s.trim().is_empty()) {
+        Some(s) => s,
+        None if link_only => {
+            bail!(
+                "--link-only requires FOGLINE_SELFCHECK_SECRET so a server can later verify the \
+                 link and decrypt answers"
+            );
+        }
+        None => random_hex::<32>()?,
+    };
+    let signing_key = LinkSigningKey::from_secret(&secret)?;
+    let enc_key = OrgEncryptionKey::from_secret(&secret)
+        .context("failed to derive encryption key for self_checks")?;
+    Ok((signing_key, enc_key))
 }
 
 fn resolve_db_path(repo_path: &Path, override_path: Option<&Path>) -> Result<(PathBuf, bool)> {
@@ -348,6 +361,49 @@ pub(crate) fn git_user_email(repo_path: &Path) -> Option<String> {
     }
     let email = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (!email.is_empty()).then_some(email)
+}
+
+async fn resolve_check_ticket(
+    client: Option<&TicketClient>,
+    explicit_key: Option<&str>,
+    repo_path: &Path,
+) -> Result<Option<fogline_llm::TicketContext>> {
+    let branch = git_branch_name(repo_path).unwrap_or_default();
+    let (commit_subject, commit_body) = git_last_commit_message(repo_path);
+    resolve_ticket_context(client, explicit_key, &commit_subject, &commit_body, &branch).await
+}
+
+fn git_branch_name(repo_path: &Path) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(repo_path)
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (!name.is_empty() && name != "HEAD").then_some(name)
+}
+
+fn git_last_commit_message(repo_path: &Path) -> (String, String) {
+    let Ok(out) = Command::new("git")
+        .arg("-C")
+        .arg(repo_path)
+        .args(["log", "-1", "--format=%s%n%b"])
+        .output()
+    else {
+        return (String::new(), String::new());
+    };
+    if !out.status.success() {
+        return (String::new(), String::new());
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    match text.split_once('\n') {
+        Some((subject, body)) => (subject.trim().to_string(), body.trim().to_string()),
+        None => (text.trim().to_string(), String::new()),
+    }
 }
 
 fn truncate_utf8(input: &str, max_chars: usize) -> String {

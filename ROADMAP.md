@@ -101,7 +101,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
   - Platform parity suite passes
 - [ ] **P4-06** Knowledge base search in the UI (pgvector)
   - Results respect each entry's visibility
-- [ ] **P4-07** Jira and Linear context in briefings and questions
+- [x] **P4-07** Jira and Linear context in briefings and questions
   - Ticket text treated as untrusted input like diffs
 
 ## Phase 5 · Enterprise (months 9–12+)
