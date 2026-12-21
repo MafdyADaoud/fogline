@@ -267,7 +267,7 @@ fn help_lists_only_commands_that_work() {
     let help = String::from_utf8_lossy(&out.stdout);
     for shown in [
         "scan", "map", "profile", "brief", "check", "gate", "digest", "report", "policy", "mcp",
-        "hook", "demo",
+        "hook", "incident", "demo",
     ] {
         assert!(help.contains(&format!("  {shown} ")), "`{shown}` missing from help: {help}");
     }
@@ -1752,4 +1752,221 @@ fn report_pdf_paginates_more_than_fifty_modules_with_valid_xref() {
     assert!(pages >= 2, "expected multi-page PDF for 55 modules, got {pages}");
     let text = String::from_utf8_lossy(&pdf_bytes);
     assert!(text.contains("services/svc-054"));
+}
+
+#[test]
+fn incident_webhook_verify_and_airgap_sync() {
+    use hmac::{Hmac, KeyInit, Mac};
+    use sha2::Sha256;
+
+    let tmp = TempDir::new("incident-cli-wh");
+    let empty_gitconfig = tmp.path.join("empty-gitconfig");
+    fs::write(&empty_gitconfig, "").expect("write empty gitconfig");
+
+    let payload_path = tmp.path.join("pd-webhook.json");
+    let payload_bytes = br#"{"event":{"event_type":"incident.resolved","id":"PINC-1"}}"#;
+    fs::write(&payload_path, payload_bytes).expect("write payload");
+
+    let secret = "pd-cli-test-secret";
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("hmac");
+    mac.update(payload_bytes);
+    let good_hex = hex::encode(mac.finalize().into_bytes());
+    let mut bad_mac = Hmac::<Sha256>::new_from_slice(b"other-secret").expect("hmac");
+    bad_mac.update(payload_bytes);
+    let bad_hex = hex::encode(bad_mac.finalize().into_bytes());
+
+    let ok_pd = Command::new(fogline_bin())
+        .args(["incident", "webhook-verify", "--provider", "pagerduty", "--signature"])
+        .arg(format!("v1={bad_hex},v1={good_hex}"))
+        .arg("--payload-file")
+        .arg(&payload_path)
+        .env("FOGLINE_PAGERDUTY_WEBHOOK_SECRET", secret)
+        .output()
+        .expect("run webhook-verify");
+    assert!(ok_pd.status.success(), "{}", String::from_utf8_lossy(&ok_pd.stderr));
+
+    let bad_pd = Command::new(fogline_bin())
+        .args(["incident", "webhook-verify", "--provider", "pagerduty", "--signature"])
+        .arg(format!("v1={bad_hex}"))
+        .arg("--payload-file")
+        .arg(&payload_path)
+        .env("FOGLINE_PAGERDUTY_WEBHOOK_SECRET", secret)
+        .output()
+        .expect("run bad webhook-verify");
+    assert!(!bad_pd.status.success());
+
+    let ok_og = Command::new(fogline_bin())
+        .args(["incident", "webhook-verify", "--provider", "opsgenie", "--signature"])
+        .arg(&good_hex)
+        .arg("--payload-file")
+        .arg(&payload_path)
+        .env("FOGLINE_OPSGENIE_WEBHOOK_SECRET", secret)
+        .output()
+        .expect("run opsgenie webhook-verify");
+    assert!(ok_og.status.success(), "{}", String::from_utf8_lossy(&ok_og.stderr));
+
+    let airgap_pd = Command::new(fogline_bin())
+        .args(["incident", "sync"])
+        .arg(&tmp.path)
+        .args(["--provider", "pagerduty"])
+        .env("FOGLINE_AIRGAPPED", "1")
+        .env("GIT_CONFIG_GLOBAL", &empty_gitconfig)
+        .env_remove("FOGLINE_PAGERDUTY_TOKEN")
+        .output()
+        .expect("run airgapped pd sync");
+    assert!(!airgap_pd.status.success());
+    let airgap_stderr = String::from_utf8_lossy(&airgap_pd.stderr);
+    assert!(airgap_stderr.contains("air-gapped"), "stderr: {airgap_stderr}");
+}
+
+async fn seed_incident_brief_fixture(
+    db_path: &Path,
+    canonical_str: String,
+    now_secs: i64,
+    know_secret: &str,
+) {
+    use fogline_store::{
+        ComprehensionScoreRecord, MemberConsent, MemberRecord, MemberRole, ModuleRecord,
+        NewKnowledgeEntry, OrgEncryptionKey, RepoRecord,
+    };
+
+    let enc_key = OrgEncryptionKey::from_secret(know_secret).expect("key");
+    let store = SqliteStore::open_path(db_path).await.expect("open db");
+    store
+        .upsert_repo(&RepoRecord {
+            id: "repo:inc-cli".into(),
+            root_path: canonical_str,
+            name: "inc-cli".into(),
+            default_branch: "main".into(),
+            deployment_mode: "ci_only".into(),
+        })
+        .await
+        .expect("repo");
+    for (id, name, email, role) in [
+        ("member:alice", "Alice Secret", "alice.secret@example.com", MemberRole::Lead),
+        ("member:bob", "Bob Secret", "bob.secret@example.com", MemberRole::Member),
+    ] {
+        store
+            .upsert_member(&MemberRecord {
+                id: id.into(),
+                display_name: name.into(),
+                role,
+                email: email.into(),
+                identities_json: "{}".into(),
+                consent: MemberConsent::default(),
+                timezone: "UTC".into(),
+                working_week_json: "[]".into(),
+            })
+            .await
+            .expect("member");
+    }
+    store
+        .upsert_module(&ModuleRecord {
+            id: "mod:auth".into(),
+            repo_id: "repo:inc-cli".into(),
+            root_path: "src/auth".into(),
+            name: "auth".into(),
+            language: "rust".into(),
+            criticality: 0.8,
+            criticality_inputs_json:
+                r#"{"churn":0.5,"incidents":1.0,"fanin":0.2,"override_boost":0.0}"#.into(),
+            line_count: 500,
+            fan_in: 3,
+        })
+        .await
+        .expect("mod");
+    for (member, score_val, count) in [("member:alice", 0.95, 3), ("member:bob", 0.12, 1)] {
+        store
+            .upsert_score(&ComprehensionScoreRecord {
+                member_id: member.into(),
+                module_id: "mod:auth".into(),
+                score: score_val,
+                computed_at: now_secs,
+                signal_count: count,
+            })
+            .await
+            .expect("score");
+    }
+    store
+        .record_signal(&fogline_store::SignalRecord {
+            id: "sig:inc:cli:1".into(),
+            member_id: "member:alice".into(),
+            module_id: "mod:auth".into(),
+            kind: SignalKind::IncidentFix,
+            quality: Some(1.0),
+            occurred_at: now_secs - 3_600,
+            source_ref: "incident:pagerduty:PINC-1:src/auth".into(),
+            evidence_json: r#"{"provider":"pagerduty","incident_id":"PINC-1"}"#.into(),
+        })
+        .await
+        .expect("signal");
+    store
+        .record_knowledge(
+            &NewKnowledgeEntry {
+                id: "k:bob:priv".into(),
+                repo_id: "repo:inc-cli".into(),
+                module_id: "mod:auth".into(),
+                member_id: "member:bob".into(),
+                kind: "decision".into(),
+                text: "BOBS_PRIVATE_NOTE_NEVER_SHOW fn leaked_fn() {}".into(),
+                visibility: fogline_core::VisibilityLevel::Private,
+                created_at: now_secs,
+            },
+            &enc_key,
+        )
+        .await
+        .expect("knowledge");
+}
+
+#[test]
+fn incident_brief_hides_individual_and_private_data() {
+    let tmp = TempDir::new("incident-cli-brief");
+    let empty_gitconfig = tmp.path.join("empty-gitconfig");
+    fs::write(&empty_gitconfig, "").expect("write empty gitconfig");
+
+    let repo_dir = tmp.path.join("repo");
+    fs::create_dir_all(repo_dir.join("src/auth")).expect("mkdir");
+    run_git(&repo_dir, &["init", "-q", "-b", "main"]);
+    let db_path = repo_dir.join(".fogline").join("fogline.db");
+    fs::create_dir_all(db_path.parent().expect("parent")).expect("mkdir .fogline");
+    let policy_path = repo_dir.join(".fogline.yml");
+    fs::write(&policy_path, "version: 1\nvisibility:\n  individual: team\n").expect("write policy");
+
+    let canonical_str = repo_dir.canonicalize().expect("canon").to_string_lossy().into_owned();
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0_i64, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    let know_secret = "cli-brief-knowledge-secret";
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+    rt.block_on(seed_incident_brief_fixture(&db_path, canonical_str, now_secs, know_secret));
+
+    for fmt in ["text", "markdown", "json"] {
+        let out = Command::new(fogline_bin())
+            .args(["incident", "brief"])
+            .arg(&repo_dir)
+            .args(["--days", "30", "--format", fmt, "--db"])
+            .arg(&db_path)
+            .arg("--policy")
+            .arg(&policy_path)
+            .env("GIT_CONFIG_GLOBAL", &empty_gitconfig)
+            .env("FOGLINE_KNOWLEDGE_SECRET", know_secret)
+            .output()
+            .expect("run incident brief");
+        assert!(out.status.success(), "{fmt} stderr: {}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.contains("src/auth"), "{fmt} missing module: {stdout}");
+        for forbidden in [
+            "Alice Secret",
+            "Bob Secret",
+            "alice.secret@example.com",
+            "bob.secret@example.com",
+            "0.95",
+            "0.12",
+            "best_score",
+            "BOBS_PRIVATE_NOTE_NEVER_SHOW",
+            "leaked_fn",
+        ] {
+            assert!(!stdout.contains(forbidden), "{fmt} brief leaked `{forbidden}`:\n{stdout}");
+        }
+    }
 }
