@@ -93,7 +93,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
   - Hooks never block or slow the agent; teach-back offered only above the threshold
 - [x] **P4-02** MCP v2: `teach_back`, `record_decision`, `team_health`, resources and prompts
   - `team_health` refused for non-leads
-- [ ] **P4-03** VS Code extension on the WASM engine: fog in the gutter, "2-minute brief?" on unfamiliar modules
+- [x] **P4-03** VS Code extension on the WASM engine: fog in the gutter, "2-minute brief?" on unfamiliar modules
   - Works offline with a local scan
 - [ ] **P4-04** Bounties, seasons, opt-in leaderboards, streaks with working-week rules
   - Leaderboards exclude non-consenting members

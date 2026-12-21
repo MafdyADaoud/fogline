@@ -45,6 +45,10 @@ enum Command {
         /// Skip writing scan results to the local `SQLite` store.
         #[arg(long)]
         no_store: bool,
+        /// Write a privacy-safe offline snapshot for the VS Code extension to
+        /// `<path>/.fogline/ide-snapshot.json` (git-ignored, mode `0600` on Unix).
+        #[arg(long)]
+        ide_snapshot: bool,
     },
     /// Render the fog-of-war map as a self-contained HTML file.
     Map {
@@ -225,8 +229,8 @@ fn main() -> ExitCode {
             demo();
             ExitCode::SUCCESS
         }
-        Command::Scan { path, months, db, no_store } => {
-            handle_scan(&path, months, db.as_deref(), no_store)
+        Command::Scan { path, months, db, no_store, ide_snapshot } => {
+            handle_scan(&path, months, db.as_deref(), no_store, ide_snapshot)
         }
         Command::Map { path, html: _, out, months } => handle_map(&path, &out, months),
         Command::Profile { path, db, html, out } => {
@@ -311,10 +315,20 @@ fn handle_scan(
     months: u32,
     db: Option<&std::path::Path>,
     no_store: bool,
+    ide_snapshot: bool,
 ) -> ExitCode {
-    match scan::run_scan_pipeline(path, months, db, !no_store) {
+    let result = if ide_snapshot {
+        scan::run_scan_pipeline_with_ide_snapshot(path, months, db, !no_store)
+    } else {
+        scan::run_scan_pipeline(path, months, db, !no_store)
+    };
+    match result {
         Ok(summary) => {
             print!("{}", scan::render_terminal_report(&summary));
+            if ide_snapshot {
+                let snap = path.join(".fogline").join("ide-snapshot.json");
+                println!("\nWrote offline IDE snapshot to `{}`.", snap.display());
+            }
             // Carry a non-default history window over, so `map` shows the same picture.
             let months_arg =
                 if months == 12 { String::new() } else { format!(" --months {months}") };

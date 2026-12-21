@@ -7,8 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use fogline_core::{
-    CriticalityInputs, MemberSignals, ModuleInput, Policy, RepoScoreReport, Signal, SignalKind,
-    evaluate_repo,
+    CriticalityInputs, MemberSignals, ModuleInput, Policy, RepoScoreReport, ScoringConfig, Signal,
+    SignalKind, evaluate_repo,
 };
 use fogline_git::{AttributionSource, CommitStats, WalkOptions, list_tracked_files, walk_history};
 use fogline_parse::{ModuleInfo, scan_modules, scan_modules_from_files};
@@ -16,11 +16,64 @@ use fogline_store::{
     CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord, MemberRole,
     ModuleChurnRecord, ModuleRecord, RepoRecord, ScanWriter, SignalRecord, SqliteStore,
 };
+use serde::Serialize;
 
 use crate::glob::glob_match;
 use crate::policy_cmd::load_repo_policy_or_default;
+use crate::profile::write_private_file;
+use crate::selfcheck::git_user_email;
 
 const SECONDS_PER_DAY: f64 = 86_400.0;
+
+/// Schema version for `.fogline/ide-snapshot.json`.
+pub const IDE_SNAPSHOT_SCHEMA_VERSION: u32 = 1;
+
+/// Offline, privacy-safe snapshot consumed by the VS Code extension (`P4-03`).
+///
+/// Holds aggregate per-module metadata plus only the local `git config user.email`'s own
+/// [`Signal`]s (never other teammates' emails, names, signals, scores, or source snippets).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct IdeSnapshot {
+    /// Snapshot schema version.
+    pub schema_version: u32,
+    /// Unix timestamp (seconds) when the snapshot was generated.
+    pub generated_at: i64,
+    /// Display name of the scanned repository.
+    pub repo_name: String,
+    /// Resolved scoring policy configuration for local WASM evaluation.
+    pub scoring_config: ScoringConfig,
+    /// Per-module aggregate metadata and the local user's own signals.
+    pub modules: Vec<IdeModuleSnapshot>,
+}
+
+/// Per-module entry inside [`IdeSnapshot`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct IdeModuleSnapshot {
+    /// Repository-relative module root path.
+    pub root_path: String,
+    /// Primary language label.
+    pub language: String,
+    /// Repository-relative file paths belonging to this module.
+    pub files: Vec<String>,
+    /// Source line count.
+    pub line_count: u64,
+    /// Fraction of attributed/total lines written by AI (`0.0..=1.0`).
+    pub ai_share: f64,
+    /// Cross-module import fan-in.
+    pub fan_in: u32,
+    /// Normalized criticality inputs for WASM evaluation.
+    pub criticality_inputs: CriticalityInputs,
+    /// Whether this module matches `scoring.critical_paths` in policy.
+    pub listed_critical: bool,
+    /// Aggregate count of experts (`score >= expert_threshold`).
+    pub experts: u32,
+    /// Configured minimum experts per critical module.
+    pub min_experts: u32,
+    /// Configured expert score threshold `theta`.
+    pub expert_threshold: f64,
+    /// Only the local `git config user.email`'s own signals on this module (empty when unset).
+    pub my_signals: Vec<Signal>,
+}
 
 /// Per-module aggregate summary produced by [`run_scan_pipeline`].
 #[derive(Debug, Clone)]
@@ -117,6 +170,32 @@ pub fn run_scan_pipeline(
     db_path: Option<&Path>,
     persist: bool,
 ) -> Result<ScanSummary> {
+    run_scan_pipeline_inner(repo_path, months, db_path, persist, false)
+}
+
+/// Run a full local scan and also write a privacy-safe offline IDE snapshot to
+/// `<repo_path>/.fogline/ide-snapshot.json` (git-ignored, mode `0600` on Unix).
+///
+/// # Errors
+///
+/// Returns an error if policy loading, AST module parsing, git traversal, `SQLite` persistence,
+/// or snapshot writing fails.
+pub fn run_scan_pipeline_with_ide_snapshot(
+    repo_path: &Path,
+    months: u32,
+    db_path: Option<&Path>,
+    persist: bool,
+) -> Result<ScanSummary> {
+    run_scan_pipeline_inner(repo_path, months, db_path, persist, true)
+}
+
+fn run_scan_pipeline_inner(
+    repo_path: &Path,
+    months: u32,
+    db_path: Option<&Path>,
+    persist: bool,
+    write_ide_snapshot: bool,
+) -> Result<ScanSummary> {
     let resolved = load_repo_policy_or_default(repo_path)?;
     let policy = &resolved.policy;
 
@@ -154,31 +233,7 @@ pub fn run_scan_pipeline(
         build_module_inputs(&parsed_modules, &commits, &recorded, policy, now_secs);
     let report = evaluate_repo(&inputs, &policy.scoring);
 
-    let mut scanned_modules = Vec::with_capacity(parsed_modules.len());
-    for ((pm, acc), mr) in parsed_modules.iter().zip(accum.iter()).zip(report.modules.iter()) {
-        let total = acc.ai_lines + acc.human_lines + acc.unknown_lines;
-        let mod_ai_share = ratio_u64(acc.ai_lines, total);
-        #[allow(clippy::cast_possible_truncation)]
-        let commit_count = acc.commits.len() as u32;
-        scanned_modules.push(ScannedModule {
-            root_path: pm.root_path.clone(),
-            language: pm.language.as_str().to_string(),
-            line_count: pm.line_count,
-            fan_in: pm.fan_in,
-            ai_share: mod_ai_share,
-            criticality: mr.criticality,
-            is_critical: mr.is_critical,
-            experts: mr.experts,
-            best_score: mr.member_scores.values().copied().fold(0.0, f64::max),
-            comprehension_debt: mr.comprehension_debt,
-            commit_count,
-        });
-    }
-    scanned_modules.sort_by(|a, b| {
-        b.comprehension_debt
-            .total_cmp(&a.comprehension_debt)
-            .then_with(|| a.root_path.cmp(&b.root_path))
-    });
+    let scanned_modules = build_scanned_modules(&parsed_modules, &accum, &report);
 
     let ai_lines: u64 = commits.iter().map(|c| c.ai_lines).sum();
     let human_lines: u64 = commits.iter().map(|c| c.human_lines).sum();
@@ -218,7 +273,128 @@ pub fn run_scan_pipeline(
         )?;
     }
 
+    if write_ide_snapshot {
+        write_ide_snapshot_file(
+            repo_path,
+            &default_dir,
+            &repo_name,
+            policy,
+            &parsed_modules,
+            &inputs,
+            &report,
+            now_secs,
+        )?;
+    }
+
     Ok(summary)
+}
+
+fn build_scanned_modules(
+    parsed_modules: &[ModuleInfo],
+    accum: &[ModuleAccum],
+    report: &RepoScoreReport,
+) -> Vec<ScannedModule> {
+    let mut scanned_modules = Vec::with_capacity(parsed_modules.len());
+    for ((pm, acc), mr) in parsed_modules.iter().zip(accum.iter()).zip(report.modules.iter()) {
+        let total = acc.ai_lines + acc.human_lines + acc.unknown_lines;
+        let mod_ai_share = ratio_u64(acc.ai_lines, total);
+        #[allow(clippy::cast_possible_truncation)]
+        let commit_count = acc.commits.len() as u32;
+        scanned_modules.push(ScannedModule {
+            root_path: pm.root_path.clone(),
+            language: pm.language.as_str().to_string(),
+            line_count: pm.line_count,
+            fan_in: pm.fan_in,
+            ai_share: mod_ai_share,
+            criticality: mr.criticality,
+            is_critical: mr.is_critical,
+            experts: mr.experts,
+            best_score: mr.member_scores.values().copied().fold(0.0, f64::max),
+            comprehension_debt: mr.comprehension_debt,
+            commit_count,
+        });
+    }
+    scanned_modules.sort_by(|a, b| {
+        b.comprehension_debt
+            .total_cmp(&a.comprehension_debt)
+            .then_with(|| a.root_path.cmp(&b.root_path))
+    });
+    scanned_modules
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_ide_snapshot_file(
+    repo_path: &Path,
+    state_dir: &Path,
+    repo_name: &str,
+    policy: &Policy,
+    parsed_modules: &[ModuleInfo],
+    inputs: &[ModuleInput],
+    report: &RepoScoreReport,
+    now_secs: i64,
+) -> Result<()> {
+    ignore_state_dir(state_dir)?;
+    let local_email = git_user_email(repo_path);
+    let snapshot = build_ide_snapshot(
+        repo_name,
+        policy,
+        parsed_modules,
+        inputs,
+        report,
+        local_email.as_deref(),
+        now_secs,
+    );
+    let json =
+        serde_json::to_string_pretty(&snapshot).context("failed to serialize IDE snapshot")?;
+    write_private_file(&state_dir.join("ide-snapshot.json"), &json)
+}
+
+/// Build an offline, privacy-safe [`IdeSnapshot`] containing aggregate module metadata and only
+/// the matching `local_email`'s own signals (case-insensitive; empty when `local_email` is `None`).
+#[must_use]
+pub fn build_ide_snapshot(
+    repo_name: &str,
+    policy: &Policy,
+    parsed_modules: &[ModuleInfo],
+    inputs: &[ModuleInput],
+    report: &RepoScoreReport,
+    local_email: Option<&str>,
+    generated_at: i64,
+) -> IdeSnapshot {
+    let mut modules = Vec::with_capacity(parsed_modules.len());
+    for ((pm, input), mr) in parsed_modules.iter().zip(inputs.iter()).zip(report.modules.iter()) {
+        let my_signals = match local_email {
+            Some(email) => input
+                .member_signals
+                .iter()
+                .filter(|entry| entry.member_id.eq_ignore_ascii_case(email))
+                .flat_map(|entry| entry.signals.iter().copied())
+                .collect(),
+            None => Vec::new(),
+        };
+        modules.push(IdeModuleSnapshot {
+            root_path: pm.root_path.clone(),
+            language: pm.language.as_str().to_string(),
+            files: pm.files.clone(),
+            line_count: pm.line_count,
+            ai_share: input.ai_share,
+            fan_in: pm.fan_in,
+            criticality_inputs: input.criticality_inputs,
+            listed_critical: input.listed_critical,
+            experts: mr.experts,
+            min_experts: policy.scoring.min_experts,
+            expert_threshold: policy.scoring.expert_threshold,
+            my_signals,
+        });
+    }
+    modules.sort_by(|a, b| a.root_path.cmp(&b.root_path));
+    IdeSnapshot {
+        schema_version: IDE_SNAPSHOT_SCHEMA_VERSION,
+        generated_at,
+        repo_name: repo_name.to_string(),
+        scoring_config: policy.scoring.clone(),
+        modules,
+    }
 }
 
 /// Create `<repo>/.fogline/` with a `.gitignore` that ignores everything in it.
