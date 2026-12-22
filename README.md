@@ -122,7 +122,7 @@ Every release file is signed with keyless [Cosign](https://docs.sigstore.dev/) a
 
 ```bash
 cosign verify-blob SHA256SUMS.txt \
-  --signature SHA256SUMS.txt.sig --certificate SHA256SUMS.txt.pem \
+  --bundle SHA256SUMS.txt.sigstore.json \
   --certificate-identity-regexp '^https://github.com/MafdyADaoud/fogline/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 

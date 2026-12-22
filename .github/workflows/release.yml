@@ -141,8 +141,7 @@ jobs:
         run: |
           for file in fogline-* SHA256SUMS.txt; do
             cosign sign-blob --yes \
-              --output-signature "${file}.sig" \
-              --output-certificate "${file}.pem" \
+              --bundle "${file}.sigstore.json" \
               "$file"
           done
       - name: Attest build provenance
