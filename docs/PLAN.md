@@ -485,7 +485,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
   - Export as PDF and CSV, per repo and period
 - [ ] **P5-04** Data residency regions (HUMAN DECISION: which regions)
 - [x] **P5-05** Incident integrations (PagerDuty, Opsgenie) and the on-call readiness brief
-- [ ] **P5-06** JetBrains plugin, Backstage plugin, OpenTelemetry export of team metrics
+- [x] **P5-06** JetBrains plugin, Backstage plugin, OpenTelemetry export of team metrics
 
 ## Testing and quality gates
 
