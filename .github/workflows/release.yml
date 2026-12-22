@@ -135,14 +135,13 @@ jobs:
       - name: Compute SHA-256 checksums
         working-directory: dist
         run: sha256sum fogline-* > SHA256SUMS.txt
-      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign release artifacts with keyless Cosign OIDC
         working-directory: dist
         run: |
           for file in fogline-* SHA256SUMS.txt; do
             cosign sign-blob --yes \
-              --output-signature "${file}.sig" \
-              --output-certificate "${file}.pem" \
+              --bundle "${file}.sigstore.json" \
               "$file"
           done
       - name: Attest build provenance
