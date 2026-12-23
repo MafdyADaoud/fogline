@@ -987,8 +987,10 @@ fn dispatch_bb_dc(
             ]
         }));
     }
-    if method == HttpMethod::Get && no_query == format!("{pr_base}/diff") {
-        return HttpResponse { status: 200, headers: Vec::new(), body: bb_unified_diff() };
+    if method == HttpMethod::Get && no_query == format!("{pr_base}.diff") {
+        // Data Center labels the two sides `src://` and `dst://` instead of `a/` and `b/`.
+        let body = bb_unified_diff().replace(" a/", " src://").replace(" b/", " dst://");
+        return HttpResponse { status: 200, headers: Vec::new(), body };
     }
     if method == HttpMethod::Get && no_query == format!("{pr_base}/activities") {
         let values: Vec<Value> =
@@ -1020,10 +1022,8 @@ fn dispatch_bb_dc(
     if method == HttpMethod::Post
         && no_query == format!("/projects/acme/repos/app/commits/{}/builds", g.head_sha)
     {
-        let payload = parse_body(req);
-        return ok_json(
-            &json!({ "key": payload["key"], "state": payload["state"], "url": payload["url"] }),
-        );
+        assert!(parse_body(req)["key"].is_string());
+        return HttpResponse { status: 204, headers: Vec::new(), body: String::new() };
     }
     let raw_prefix = "/projects/acme/repos/app/raw/";
     if method == HttpMethod::Get && no_query.starts_with(raw_prefix) {

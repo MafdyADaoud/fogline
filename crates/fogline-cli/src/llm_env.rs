@@ -1,6 +1,7 @@
 //! Shared lazy environment-backed LLM provider for CLI commands (`brief`, `check`, `mcp`).
 //!
-//! When `FOGLINE_AIRGAPPED` is truthy (`1`, `true`, `yes`), all LLM calls are strictly restricted
+//! When `FOGLINE_AIRGAPPED` is truthy (`1`, `true`, `yes`), all LLM calls (and, through
+//! [`validate_airgapped_endpoint`], incident, ticket and telemetry requests) are strictly restricted
 //! to loopback, RFC 1918 private, IPv6 ULA, and cluster-internal/local endpoints before any
 //! network connection is attempted, and local OpenAI-compatible servers (Ollama, vLLM) work
 //! without a cloud API key.
@@ -50,7 +51,8 @@ pub(crate) fn effective_base_override(base_override: Option<&str>) -> Option<Str
         .or_else(llm_base_url_env)
 }
 
-/// Validate that an LLM endpoint URL is safe to contact in air-gapped mode.
+/// Validate that an endpoint URL is safe to contact in air-gapped mode. Used for LLM providers,
+/// incident providers, ticket trackers and OpenTelemetry collectors.
 ///
 /// Allows only `http`/`https` URLs pointing to:
 /// - loopback (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`),
@@ -66,43 +68,43 @@ pub(crate) fn effective_base_override(base_override: Option<&str>) -> Option<Str
 pub(crate) fn validate_airgapped_endpoint(raw_url: &str) -> Result<(), String> {
     let trimmed = raw_url.trim();
     if trimmed.is_empty() {
-        return Err("air-gapped mode: refusing empty LLM endpoint URL".to_string());
+        return Err("air-gapped mode: refusing empty endpoint URL".to_string());
     }
     if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(
-            "air-gapped mode: refusing LLM endpoint URL containing whitespace or control characters"
+            "air-gapped mode: refusing endpoint URL containing whitespace or control characters"
                 .to_string(),
         );
     }
 
     let Some((_, after_scheme)) = trimmed.split_once("://") else {
         return Err(format!(
-            "air-gapped mode: refusing LLM endpoint `{trimmed}` (expected http:// or https:// URL)"
+            "air-gapped mode: refusing endpoint `{trimmed}` (expected http:// or https:// URL)"
         ));
     };
     let authority_end = after_scheme.find(['/', '?', '#']).unwrap_or(after_scheme.len());
     let raw_authority = &after_scheme[..authority_end];
     if raw_authority.is_empty() {
-        return Err(format!("air-gapped mode: refusing LLM endpoint `{trimmed}` with empty host"));
+        return Err(format!("air-gapped mode: refusing endpoint `{trimmed}` with empty host"));
     }
     if raw_authority.contains('@') || raw_authority.contains('\\') || raw_authority.contains('%') {
         return Err(format!(
-            "air-gapped mode: refusing LLM endpoint `{trimmed}` with userinfo, backslash, or \
+            "air-gapped mode: refusing endpoint `{trimmed}` with userinfo, backslash, or \
              percent-encoded host"
         ));
     }
 
     let parsed = Url::parse(trimmed)
-        .map_err(|e| format!("air-gapped mode: invalid LLM endpoint URL `{trimmed}`: {e}"))?;
+        .map_err(|e| format!("air-gapped mode: invalid endpoint URL `{trimmed}`: {e}"))?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(format!(
-            "air-gapped mode: refusing non-http(s) LLM endpoint scheme `{}`",
+            "air-gapped mode: refusing non-http(s) endpoint scheme `{}`",
             parsed.scheme()
         ));
     }
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err(format!(
-            "air-gapped mode: refusing LLM endpoint `{trimmed}` containing userinfo credentials"
+            "air-gapped mode: refusing endpoint `{trimmed}` containing userinfo credentials"
         ));
     }
 
@@ -115,9 +117,9 @@ pub(crate) fn validate_airgapped_endpoint(raw_url: &str) -> Result<(), String> {
 
     if !host_allowed {
         return Err(format!(
-            "air-gapped mode ({AIRGAPPED_ENV}=1): refusing outbound LLM request to non-local host \
-             `{}` ({trimmed}); point at a local/cluster endpoint (e.g. http://localhost:11434/v1 \
-             or http://ollama:11434/v1)",
+            "air-gapped mode ({AIRGAPPED_ENV}=1): refusing outbound request to non-local host \
+             `{}` ({trimmed}); point at a local/cluster endpoint (for an LLM, e.g. \
+             http://localhost:11434/v1 or http://ollama:11434/v1)",
             parsed.host_str().unwrap_or("<empty>")
         ));
     }

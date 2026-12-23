@@ -19,6 +19,7 @@ use fogline_store::{
 use serde::Serialize;
 
 use crate::glob::glob_match;
+use crate::incident::{StoredCriticality, criticality_inputs_json};
 use crate::policy_cmd::load_repo_policy_or_default;
 use crate::profile::write_private_file;
 use crate::selfcheck::git_user_email;
@@ -227,10 +228,16 @@ fn run_scan_pipeline_inner(
     let default_dir = repo_path.join(".fogline");
     let default_db = default_dir.join("fogline.db");
     let target_db = db_path.unwrap_or(&default_db);
-    let recorded = load_recorded_signals(target_db, &repo_id_for(&repo_name, &canonical_root))?;
+    let RecordedState { signals: recorded, incidents } =
+        load_recorded_state(target_db, &repo_id_for(&repo_name, &canonical_root))?;
 
-    let (inputs, accum, commit_signals, churn) =
+    let (mut inputs, accum, commit_signals, churn) =
         build_module_inputs(&parsed_modules, &commits, &recorded, policy, now_secs);
+    for input in &mut inputs {
+        if let Some(rate) = incidents.get(&input.root_path) {
+            input.criticality_inputs.incidents = *rate;
+        }
+    }
     let report = evaluate_repo(&inputs, &policy.scoring);
 
     let scanned_modules = build_scanned_modules(&parsed_modules, &accum, &report);
@@ -440,6 +447,14 @@ struct RecordedSignal {
     occurred_at: i64,
 }
 
+/// What a previous run stored that git history can't rebuild.
+#[derive(Default)]
+struct RecordedState {
+    signals: Vec<RecordedSignal>,
+    /// Normalized incident rate per module root path, from the last `fogline incident sync`.
+    incidents: BTreeMap<String, f64>,
+}
+
 /// Lines one commit changed in one module (added plus deleted).
 struct ChurnEvent {
     module_idx: usize,
@@ -569,13 +584,14 @@ fn add_recorded_signals(
     }
 }
 
-/// Read graded signals that history can't rebuild from an existing scan database.
+/// Read graded signals and incident rates that history can't rebuild from an existing scan
+/// database.
 ///
 /// Returns nothing when the database or the repository row doesn't exist yet, so a first scan
 /// never creates a database as a side effect.
-fn load_recorded_signals(db_path: &Path, repo_id: &str) -> Result<Vec<RecordedSignal>> {
+fn load_recorded_state(db_path: &Path, repo_id: &str) -> Result<RecordedState> {
     if !db_path.is_file() {
-        return Ok(Vec::new());
+        return Ok(RecordedState::default());
     }
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     rt.block_on(async {
@@ -602,7 +618,16 @@ fn load_recorded_signals(db_path: &Path, repo_id: &str) -> Result<Vec<RecordedSi
                 occurred_at: row.occurred_at,
             });
         }
-        Ok(out)
+        let incidents = store
+            .list_repo_modules(repo_id)
+            .await?
+            .into_iter()
+            .map(|m| {
+                let stored = StoredCriticality::parse(&m.criticality_inputs_json);
+                (m.root_path, stored.inputs.incidents)
+            })
+            .collect();
+        Ok(RecordedState { signals: out, incidents })
     })
 }
 
@@ -800,6 +825,7 @@ fn assemble_inputs(
                 ai_share: ratio_u64(acc.ai_lines, total),
                 criticality_inputs: CriticalityInputs {
                     churn: ratio_u64(acc.total_churn, max_churn),
+                    // Filled in from the last `fogline incident sync`; history can't tell.
                     incidents: 0.0,
                     fanin: ratio_u64(u64::from(m.fan_in), u64::from(max_fanin)),
                     override_boost: 0.0,
@@ -919,7 +945,8 @@ async fn persist_scan_async(
     let mut module_ids = Vec::with_capacity(modules.len());
     for ((m, mi), mr) in modules.iter().zip(inputs.iter()).zip(report.modules.iter()) {
         let criticality_inputs_json =
-            serde_json::to_string(&mi.criticality_inputs).unwrap_or_else(|_| "{}".to_string());
+            criticality_inputs_json(mi.criticality_inputs, mi.listed_critical)
+                .unwrap_or_else(|_| "{}".to_string());
         let mod_id = writer
             .upsert_module(&ModuleRecord {
                 id: format!("mod:{repo_id}:{}", m.root_path),

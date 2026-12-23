@@ -16,6 +16,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use url::Url;
 
+use crate::llm_env::{AIRGAPPED_ENV, is_airgapped};
 use crate::policy_cmd::{load_policy_file, load_repo_policy_or_default};
 use crate::scan::{ScanSummary, run_scan_pipeline};
 
@@ -667,6 +668,14 @@ pub fn run_digest_command(args: &DigestCliArgs) -> Result<()> {
     };
     let effective_channel =
         args.channel.map(NotifyChannel::from).or(resolved.policy.notify.channel);
+    // Every webhook the CLI accepts is a public Slack, Teams or Discord host, so there is nothing
+    // to send to. Stop before scanning, and without echoing the webhook URL, which is a secret.
+    if !args.dry_run && is_airgapped() {
+        bail!(
+            "air-gapped mode ({AIRGAPPED_ENV}=1): refusing to send a digest to a public chat \
+             webhook; use --dry-run to print it instead"
+        );
+    }
     let now_unix_secs = args.now_unix.unwrap_or_else(current_unix_secs);
     let summary = run_scan_pipeline(&args.path, args.months, None, false)?;
 
