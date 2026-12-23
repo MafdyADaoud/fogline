@@ -1,0 +1,44 @@
+<idea-plugin>
+    <id>dev.fogline.jetbrains</id>
+    <name>Fogline</name>
+    <vendor email="oss@fogline.dev" url="https://github.com/MafdyADaoud/fogline">Fogline</vendor>
+    <description><![CDATA[
+        Offline fog-of-war gutter indicators and 2-minute module briefs powered by
+        <code>.fogline/ide-snapshot.json</code>. Shows only your own local score vs &theta;
+        and aggregate module stats &mdash; never teammates' names, emails, or scores.
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <codeInsight.lineMarkerProvider
+            language=""
+            implementationClass="dev.fogline.jetbrains.FoglineGutterProvider"/>
+        <notificationGroup
+            id="Fogline"
+            displayType="BALLOON"
+            isLogByDefault="true"/>
+    </extensions>
+
+    <projectListeners>
+        <listener
+            class="dev.fogline.jetbrains.FoglineEditorPromptListener"
+            topic="com.intellij.openapi.fileEditor.FileEditorManagerListener"/>
+    </projectListeners>
+
+    <actions>
+        <group id="Fogline.Menu" text="Fogline" popup="true">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+            <action
+                id="Fogline.ScanWorkspace"
+                class="dev.fogline.jetbrains.FoglineScanAction"
+                text="Fogline: Scan Workspace Locally"
+                description="Run `fogline scan --ide-snapshot` locally to refresh the offline snapshot."/>
+            <action
+                id="Fogline.ShowBrief"
+                class="dev.fogline.jetbrains.FoglineShowBriefAction"
+                text="Fogline: Show 2-Minute Module Brief"
+                description="Show the offline HTML-escaped 2-minute comprehension brief for the current file's module."/>
+        </group>
+    </actions>
+</idea-plugin>

@@ -9,6 +9,7 @@ mod incident;
 mod llm_env;
 mod map;
 mod mcp_cmd;
+mod otel;
 mod policy_cmd;
 mod profile;
 mod report;
@@ -201,6 +202,8 @@ enum Command {
     Hook(hook::HookCliArgs),
     /// Sync PagerDuty/Opsgenie incidents, verify webhooks, or render the on-call readiness brief.
     Incident(incident::IncidentCliArgs),
+    /// Export aggregate-only team metrics as OpenTelemetry OTLP/HTTP JSON.
+    Otel(otel::OtelCliArgs),
     /// Show how the scoring model behaves on a few example signals.
     Demo,
 }
@@ -326,6 +329,7 @@ fn main() -> ExitCode {
         Command::Mcp(args) => exit_from(mcp_cmd::run_mcp_command(&args)),
         Command::Hook(args) => exit_from(hook::run_hook_command(&args)),
         Command::Incident(args) => exit_from(incident::run_incident_command(&args)),
+        Command::Otel(args) => exit_from(otel::run_otel_command(&args)),
     }
 }
 

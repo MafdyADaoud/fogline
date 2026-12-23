@@ -267,7 +267,7 @@ fn help_lists_only_commands_that_work() {
     let help = String::from_utf8_lossy(&out.stdout);
     for shown in [
         "scan", "map", "profile", "brief", "check", "gate", "digest", "report", "policy", "mcp",
-        "hook", "incident", "demo",
+        "hook", "incident", "otel", "demo",
     ] {
         assert!(help.contains(&format!("  {shown} ")), "`{shown}` missing from help: {help}");
     }
@@ -1968,5 +1968,205 @@ fn incident_brief_hides_individual_and_private_data() {
         ] {
             assert!(!stdout.contains(forbidden), "{fmt} brief leaked `{forbidden}`:\n{stdout}");
         }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+async fn seed_otel_privacy_fixture(db_path: &Path, repo_root_str: String, now_secs: i64) {
+    use fogline_store::{
+        CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord, MemberRole,
+        ModuleRecord, NewSelfCheck, RepoRecord, SelfCheckSubmission, SignalRecord,
+    };
+
+    let store = SqliteStore::open_path(db_path).await.expect("open db");
+    let enc_key = fogline_store::OrgEncryptionKey::from_secret("otel-test-key").expect("enc key");
+    store
+        .upsert_repo(&RepoRecord {
+            id: "repo:otel-cli".into(),
+            root_path: repo_root_str,
+            name: "otel-demo".into(),
+            default_branch: "main".into(),
+            deployment_mode: "ci_only".into(),
+        })
+        .await
+        .expect("repo");
+    for (id, name, email, role) in [
+        ("member:alice-secret", "Alice Secret", "alice.secret@example.com", MemberRole::Lead),
+        ("member:bob-secret", "Bob Secret", "bob.secret@example.com", MemberRole::Member),
+    ] {
+        store
+            .upsert_member(&MemberRecord {
+                id: id.into(),
+                display_name: name.into(),
+                role,
+                email: email.into(),
+                identities_json: "{}".into(),
+                consent: MemberConsent::default(),
+                timezone: "UTC".into(),
+                working_week_json: "[]".into(),
+            })
+            .await
+            .expect("member");
+    }
+    store
+        .upsert_module(&ModuleRecord {
+            id: "mod:pay".into(),
+            repo_id: "repo:otel-cli".into(),
+            root_path: "src/payments".into(),
+            name: "payments".into(),
+            language: "rust".into(),
+            criticality: 0.8,
+            criticality_inputs_json:
+                r#"{"churn":0.8,"incidents":0.5,"fanin":0.5,"override_boost":0.0}"#.into(),
+            line_count: 420,
+            fan_in: 4,
+        })
+        .await
+        .expect("mod");
+    store
+        .upsert_commit(&CommitRecord {
+            repo_id: "repo:otel-cli".into(),
+            sha: "deadbeef01".into(),
+            author_member_id: Some("member:alice-secret".into()),
+            committed_at: now_secs - 3_600,
+            ai_lines: 40,
+            human_lines: 60,
+            unknown_lines: 0,
+            attribution_source: "git_ai".into(),
+        })
+        .await
+        .expect("commit");
+    for (member, score_val, count) in
+        [("member:alice-secret", 0.95, 3), ("member:bob-secret", 0.12, 1)]
+    {
+        store
+            .upsert_score(&ComprehensionScoreRecord {
+                member_id: member.into(),
+                module_id: "mod:pay".into(),
+                score: score_val,
+                computed_at: now_secs,
+                signal_count: count,
+            })
+            .await
+            .expect("score");
+    }
+    store
+        .record_signal(&SignalRecord {
+            id: "sig:otel:1".into(),
+            member_id: "member:alice-secret".into(),
+            module_id: "mod:pay".into(),
+            kind: SignalKind::ExplainBack,
+            quality: Some(1.0),
+            occurred_at: now_secs - 1_800,
+            source_ref: "check:otel:1".into(),
+            evidence_json: r#"{"snippet":"fn secret_source_snippet() {}"}"#.into(),
+        })
+        .await
+        .expect("signal");
+    let nonce_hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    store
+        .create_self_check(&NewSelfCheck {
+            id: "sc:otel:1".into(),
+            repo_id: "repo:otel-cli".into(),
+            pr_or_session_ref: "pr:42".into(),
+            member_id: "member:bob-secret".into(),
+            module_ids: vec!["mod:pay".into()],
+            questions_json: r#"[{"q":"Explain charge"}]"#.into(),
+            token_nonce_hash: nonce_hash.into(),
+            token_expires_at: now_secs + 3_600,
+            created_at: now_secs - 600,
+        })
+        .await
+        .expect("create self check");
+    let completed = store
+        .complete_self_check(
+            &SelfCheckSubmission {
+                self_check_id: "sc:otel:1".into(),
+                expected_nonce_hash: nonce_hash.into(),
+                answers_json: r#"["SUPER_SECRET_SELF_CHECK_ANSWER fn leaked_charge_impl() {}"]"#
+                    .into(),
+                feedback_json: r#"{"note":"PRIVATE_FEEDBACK"}"#.into(),
+                grade: 0.75,
+                seconds_spent: 45,
+                completed_at: now_secs - 300,
+            },
+            &enc_key,
+        )
+        .await
+        .expect("complete self check");
+    assert!(completed);
+}
+
+#[test]
+fn otel_dry_run_exports_valid_otlp_json_with_zero_pii_leakage() {
+    let tmp = TempDir::new("otel-cli-privacy");
+    let empty_gitconfig = tmp.path.join("empty-gitconfig");
+    fs::write(&empty_gitconfig, "").expect("write empty gitconfig");
+
+    let repo_dir = tmp.path.join("repo");
+    fs::create_dir_all(repo_dir.join("src/payments")).expect("mkdir");
+    run_git(&repo_dir, &["init", "-q", "-b", "main"]);
+    let db_path = repo_dir.join(".fogline").join("fogline.db");
+    fs::create_dir_all(db_path.parent().expect("parent")).expect("mkdir .fogline");
+    let out_path = tmp.path.join("metrics.otlp.json");
+
+    let canonical_str = repo_dir.canonicalize().expect("canon").to_string_lossy().into_owned();
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0_i64, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+    rt.block_on(seed_otel_privacy_fixture(&db_path, canonical_str, now_secs));
+
+    let out = Command::new(fogline_bin())
+        .arg("otel")
+        .arg(&repo_dir)
+        .args(["--dry-run", "--days", "30", "--service-name", "fogline-svc", "--db"])
+        .arg(&db_path)
+        .args(["--out"])
+        .arg(&out_path)
+        .env("GIT_CONFIG_GLOBAL", &empty_gitconfig)
+        .output()
+        .expect("run fogline otel");
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+
+    let raw = fs::read_to_string(&out_path).expect("read otlp json");
+    let doc: serde_json::Value = serde_json::from_str(&raw).expect("valid JSON");
+    let metrics =
+        doc["resourceMetrics"][0]["scopeMetrics"][0]["metrics"].as_array().expect("metrics array");
+    let names: Vec<&str> = metrics.iter().filter_map(|m| m["name"].as_str()).collect();
+    for expected in [
+        "fogline.repo.understanding_coverage",
+        "fogline.repo.ai_share",
+        "fogline.repo.critical_modules",
+        "fogline.repo.covered_critical_modules",
+        "fogline.repo.uncovered_critical_modules",
+        "fogline.repo.total_modules",
+        "fogline.repo.comprehension_debt_total",
+        "fogline.repo.commits_total",
+        "fogline.module.criticality",
+        "fogline.module.experts",
+        "fogline.module.min_experts",
+        "fogline.module.comprehension_debt",
+        "fogline.module.line_count",
+    ] {
+        assert!(names.contains(&expected), "missing metric `{expected}` in {names:?}");
+    }
+
+    for forbidden in [
+        "Alice Secret",
+        "Bob Secret",
+        "alice.secret@example.com",
+        "bob.secret@example.com",
+        "member:alice-secret",
+        "member:bob-secret",
+        "0.95",
+        "0.12",
+        "best_score",
+        "SUPER_SECRET_SELF_CHECK_ANSWER",
+        "PRIVATE_FEEDBACK",
+        "secret_source_snippet",
+        "leaked_charge_impl",
+    ] {
+        assert!(!raw.contains(forbidden), "OTLP payload leaked `{forbidden}`:\n{raw}");
     }
 }
