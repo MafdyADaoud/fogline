@@ -74,7 +74,7 @@ fogline/
     PLAN.md  DECISIONS.md  adr/
 ```
 
-**Open-core boundary (HUMAN DECISION before P1-01):** the proposed default is Apache-2.0 for `core`, `git`, `parse`, `llm`, `platforms`, `cli`, `mcp`, `wasm` and the CI integrations. `api`, `worker`, `game`, the server side of `store` and `apps/web` are proprietary. This public repository holds only the Apache-2.0 crates; the proprietary ones will live in a separate private repository. See [ADR 0001](adr/0001-open-core.md).
+**Open-core boundary (HUMAN DECISION before P1-01):** the dashboard (`apps/web`) lives in a separate private repository (accepted 2026-12-23, #5). For the rest, the proposed default is Apache-2.0 for `core`, `git`, `parse`, `llm`, `platforms`, `cli`, `mcp`, `wasm` and the CI integrations. `api`, `worker`, `game`, the server side of `store` and `apps/web` are proprietary. This public repository holds only the Apache-2.0 crates; the proprietary ones will live in a separate private repository. See [ADR 0001](adr/0001-open-core.md).
 
 ## Data model
 
