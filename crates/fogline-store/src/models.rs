@@ -241,9 +241,10 @@ pub struct VisibleScore {
 /// - `team`: everyone on the member's team, plus org admins.
 /// - `public`: everyone in the organization.
 ///
-/// Consent is personal and always required: the member must have consented to at least the
-/// policy's level, otherwise only they see their score. A policy can never show a member's
-/// score more widely than that member has opted into.
+/// Consent is personal and always required. The policy level is a cap and the member's consent is
+/// their own choice below it, so the score is shown at the narrower of the two: a member who
+/// consented to `lead` under a `team` policy is seen by their lead and admins, not by teammates.
+/// Neither side can widen the other.
 pub(crate) fn can_view_member_score(
     viewer: &ViewerContext,
     target_member_id: &str,
@@ -253,12 +254,8 @@ pub(crate) fn can_view_member_score(
     if viewer.member_id == target_member_id {
         return true;
     }
-    let consented = target_consent.max_visibility >= visibility;
-    if !consented {
-        return false;
-    }
     let same_team = viewer.team_member_ids.contains(target_member_id);
-    match visibility {
+    match visibility.min(target_consent.max_visibility) {
         VisibilityLevel::Private => false,
         VisibilityLevel::Lead => match viewer.role {
             MemberRole::Admin => true,
@@ -528,7 +525,8 @@ pub struct ModuleAggregateStats {
 ///
 /// The owner always sees their own entry. For any other viewer, **both** the entry's own
 /// visibility AND the resolved policy visibility must permit `viewer` (and neither may be
-/// `private`), and the owner's personal consent must allow it.
+/// `private`), and the owner's personal consent must allow it. The entry is therefore shown at the
+/// narrowest of the three levels.
 pub(crate) fn can_view_knowledge(
     viewer: &ViewerContext,
     owner_id: &str,

@@ -366,7 +366,7 @@ reward: { xp: 150, badge: null }
 Trust is the product: these rules are non-negotiable, and any change touching them is a HUMAN DECISION.
 
 1. **Private by default.** Individual scores, answers and XP are visible only to the member unless the resolved policy and the member's own consent both allow more.
-2. **Consent is personal.** A team policy can allow wider visibility; it cannot force it on a member who hasn't opted in. Org floors can only make privacy stricter.
+2. **Consent is personal.** A team policy can allow wider visibility; it cannot force it on a member who hasn't opted in. A member is shown at the narrower of the policy's level and their own consent, and team health counts only members who consented to `lead` or wider (#82). Org floors can only make privacy stricter.
 3. **Transparency.** Every member can see the effective policy for their team, who can see what about them, and the full audit history of policy changes.
 4. **No HR export by default.** There is no API endpoint that returns individual scores in bulk unless `visibility.individual` is `lead` or `public` and consent exists; the endpoint is rate-limited and audited.
 5. **No source code stored by default.** Paths, line ranges and hashes only. CI-only mode sends nothing to Fogline's servers except aggregated, code-free metrics (and even that can be turned off).

@@ -271,6 +271,28 @@ async fn team_health_refused_for_non_leads_and_aggregate_only_for_leads_and_admi
         "period": "30d",
     });
 
+    // Tara hasn't consented, so her lost expertise isn't counted for anyone, admins included.
+    // Tom has consented, so `src/auth` still counts him.
+    for v in [&lead, &admin] {
+        let r = run_stdio(&state, v, &[tools_call_2026(9, "team_health", &spoofed_args)]).await;
+        let sc = &r[&9]["result"]["structuredContent"];
+        assert_eq!(sc["modules_lost_experts"], json!([]), "{sc}");
+        let below = sc["modules_below_min_experts"].as_array().expect("below");
+        let auth = below.iter().find(|m| m["module"] == "src/auth").expect("auth row");
+        assert_eq!(auth["expert_count"], 1, "{sc}");
+        assert!(sc["counted_members"].as_str().expect("note").contains("consented"), "{sc}");
+    }
+
+    // With `lead` consent she is counted, which is what the rest of this test relies on.
+    state
+        .store
+        .set_member_consent(
+            "tara",
+            MemberConsent { max_visibility: VisibilityLevel::Lead, leaderboards_opt_in: false },
+        )
+        .await
+        .expect("tara consents to lead");
+
     // Stdio: Member refused.
     let r = run_stdio(&state, &member, &[tools_call_2026(1, "team_health", &spoofed_args)]).await;
     assert_eq!(r[&1]["result"]["isError"], true, "{r:?}");
