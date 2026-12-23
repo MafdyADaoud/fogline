@@ -295,6 +295,7 @@ test("parseOtlpMetricsPayload round-trips fogline otel JSON accurately", () => {
   assert.equal(health.serviceName, "payments-svc");
   assert.equal(health.aiShare, 0.4);
   assert.equal(health.commitsTotal, 23);
+  assert.equal(health.generatedAtUnixSeconds, 1765000000);
   assert.equal(health.modules.length, 2);
 
   const entity = {
@@ -371,6 +372,7 @@ test("renderFoglineCardHtml escapes XSS payloads and keeps privacy notice withou
     "bob.secret@example.com",
     "0.95",
     "0.12",
+    "best_score",
     "charge_secret_card",
     "my_signals",
   ]) {

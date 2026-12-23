@@ -6,6 +6,7 @@ import com.intellij.openapi.editor.markup.GutterIconRenderer
 import com.intellij.openapi.util.IconLoader
 import com.intellij.psi.PsiElement
 import java.nio.file.Path
+import java.util.Locale
 import javax.swing.Icon
 
 /**
@@ -61,11 +62,11 @@ class FoglineGutterProvider : LineMarkerProvider {
 
         fun formatTooltip(eval: ModuleEvaluation): String {
             val critTag = if (eval.isCritical) " (critical)" else ""
-            val aiPct = "%.1f".format(eval.aiShare * 100.0)
+            val aiPct = "%.1f".format(Locale.ROOT, eval.aiShare * 100.0)
             return buildString {
                 append("Fogline · ${eval.fogLevel.label} — ${eval.module.rootPath}\n")
-                append("Your score: ${"%.2f".format(eval.myScore)} / θ ${"%.2f".format(eval.expertThreshold)}\n")
-                append("Criticality: ${"%.2f".format(eval.criticality)}$critTag\n")
+                append("Your score: ${"%.2f".format(Locale.ROOT, eval.myScore)} / θ ${"%.2f".format(Locale.ROOT, eval.expertThreshold)}\n")
+                append("Criticality: ${"%.2f".format(Locale.ROOT, eval.criticality)}$critTag\n")
                 append("AI share: $aiPct%\n")
                 append("Experts: ${eval.experts} / ${eval.minExperts}\n")
                 append("Offline local evaluation. No teammate scores or names are included.")

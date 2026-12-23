@@ -13,7 +13,7 @@ import {
 } from "./types.ts";
 
 export const AGGREGATE_PRIVACY_NOTICE =
-  "Aggregate-only team metrics. No member names, emails, individual comprehension scores, best_score, self-check answers, or source snippets.";
+  "Aggregate-only team metrics. No member names, emails, individual comprehension scores, peak per-module scores, self-check answers, or source snippets.";
 
 function trimmedAnnotation(entity: BackstageEntity, key: string): string | undefined {
   const raw = entity.metadata.annotations?.[key];

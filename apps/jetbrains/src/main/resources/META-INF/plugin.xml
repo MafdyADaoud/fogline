@@ -20,6 +20,12 @@
             isLogByDefault="true"/>
     </extensions>
 
+    <projectListeners>
+        <listener
+            class="dev.fogline.jetbrains.FoglineEditorPromptListener"
+            topic="com.intellij.openapi.fileEditor.FileEditorManagerListener"/>
+    </projectListeners>
+
     <actions>
         <group id="Fogline.Menu" text="Fogline" popup="true">
             <add-to-group group-id="ToolsMenu" anchor="last"/>

@@ -1,5 +1,7 @@
 package dev.fogline.jetbrains
 
+import java.util.Locale
+
 /**
  * Session-throttled, mutable "2-minute brief?" prompt controller and strictly HTML-escaped brief
  * renderer for unfamiliar modules (`myScore < expertThreshold`).
@@ -58,7 +60,7 @@ object FoglineBriefRenderer {
     /** Render an offline, strictly HTML-escaped 2-minute brief for one module evaluation. */
     fun renderBriefHtml(repoName: String, eval: ModuleEvaluation): String {
         val status = eval.fogLevel.label
-        val aiPct = "%.1f".format(eval.aiShare * 100.0)
+        val aiPct = "%.1f".format(Locale.ROOT, eval.aiShare * 100.0)
         val critLabel = if (eval.isCritical) "Critical" else "Standard"
         val coverageText =
             if (eval.coverageGap == 0) {
@@ -85,14 +87,14 @@ object FoglineBriefRenderer {
             )
             append("<ul>")
             append(
-                "<li><b>Your score vs &theta;:</b> ${"%.2f".format(eval.myScore)} / " +
-                    "${"%.2f".format(eval.expertThreshold)} (${eval.module.mySignals.size} personal signals)</li>",
+                "<li><b>Your score vs &theta;:</b> ${"%.2f".format(Locale.ROOT, eval.myScore)} / " +
+                    "${"%.2f".format(Locale.ROOT, eval.expertThreshold)} (${eval.module.mySignals.size} personal signals)</li>",
             )
             append(
-                "<li><b>Criticality:</b> ${"%.2f".format(eval.criticality)} (${escapeHtml(critLabel)})</li>",
+                "<li><b>Criticality:</b> ${"%.2f".format(Locale.ROOT, eval.criticality)} (${escapeHtml(critLabel)})</li>",
             )
             append(
-                "<li><b>AI share:</b> $aiPct% · comprehension debt ${"%.2f".format(eval.comprehensionDebt)}</li>",
+                "<li><b>AI share:</b> $aiPct% · comprehension debt ${"%.2f".format(Locale.ROOT, eval.comprehensionDebt)}</li>",
             )
             append(
                 "<li><b>Experts:</b> ${eval.experts} / ${eval.minExperts} (${escapeHtml(coverageText)})</li>",

@@ -345,9 +345,8 @@ export function parseOtlpMetricsPayload(rawJson: string): AggregateTeamHealth {
       for (const dpRaw of gauge.dataPoints) {
         const dp = asRecord(dpRaw, `metrics[${name}].gauge.dataPoints[]`);
         if (generatedAtUnixSeconds === undefined && typeof dp.timeUnixNano === "string") {
-          const nanos = Number(dp.timeUnixNano);
-          if (Number.isFinite(nanos) && nanos >= 0) {
-            generatedAtUnixSeconds = Math.floor(nanos / 1_000_000_000);
+          if (/^\d+$/.test(dp.timeUnixNano)) {
+            generatedAtUnixSeconds = Number(BigInt(dp.timeUnixNano) / 1_000_000_000n);
           }
         }
         const value = readDataPointValue(dp, name);
