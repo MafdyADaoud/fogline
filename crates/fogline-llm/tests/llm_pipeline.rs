@@ -48,6 +48,8 @@ struct MockProvider {
     kind: LlmProviderKind,
     calls: AtomicUsize,
     seen_models: Mutex<Vec<String>>,
+    /// Reply to the first call only; later calls get `response_text`.
+    first_reply: Option<String>,
     response_text: String,
 }
 
@@ -57,6 +59,7 @@ impl MockProvider {
             kind,
             calls: AtomicUsize::new(0),
             seen_models: Mutex::new(Vec::new()),
+            first_reply: None,
             response_text,
         }
     }
@@ -69,10 +72,11 @@ impl LlmProvider for MockProvider {
 
     fn complete(&self, req: LlmCompletionRequest) -> ProviderFuture<'_, LlmCompletionResponse> {
         Box::pin(async move {
-            self.calls.fetch_add(1, Ordering::Relaxed);
+            let earlier_calls = self.calls.fetch_add(1, Ordering::Relaxed);
             self.seen_models.lock().expect("lock").push(req.model.clone());
+            let first = self.first_reply.as_ref().filter(|_| earlier_calls == 0);
             Ok(LlmCompletionResponse {
-                text: self.response_text.clone(),
+                text: first.unwrap_or(&self.response_text).clone(),
                 model: req.model,
                 input_tokens: 1_000,
                 output_tokens: 400,
@@ -355,10 +359,36 @@ async fn schema_invalid_output_is_not_cached() {
         assert!(matches!(err, LlmError::SchemaValidation(_)));
     }
     assert!(service.cache().is_empty(), "an invalid answer must never be cached");
-    // Both calls reached the model and were paid for; neither was a cache hit.
+    // Each call asked the model twice and paid for both replies; none was a cache hit.
     let log = service.usage_log();
-    assert_eq!(log.len(), 2);
+    assert_eq!(log.len(), 4);
     assert!(log.iter().all(|r| !r.cached && r.cost_usd > 0.0));
+}
+
+#[tokio::test]
+async fn a_malformed_reply_is_asked_for_once_more_and_paid_for() {
+    let good = json!({"grade": 0.9, "feedback": "Clear", "missing_points": []}).to_string();
+    let input = AnswerGradingInput {
+        question: "Q?".to_string(),
+        rubric: "R".to_string(),
+        expected_key_points: vec!["kp".to_string()],
+        answer: "ans".to_string(),
+        language: "en".to_string(),
+    };
+    // A trailing comma, a missing field, and a value outside the schema.
+    for bad in [
+        r#"{"grade": 0.9, "feedback": "Clear", "missing_points": [],}"#,
+        r#"{"feedback": "Clear", "missing_points": []}"#,
+        r#"{"grade": 1.5, "feedback": "Clear", "missing_points": []}"#,
+    ] {
+        let mut provider = MockProvider::new(LlmProviderKind::Openai, good.clone());
+        provider.first_reply = Some(bad.to_string());
+        let service = LlmService::new(balanced_llm_policy(LlmProviderKind::Openai, 5.0), provider);
+        let out = service.grade_answer(&input).await.expect("second reply is used");
+        assert!((out.grade - 0.9).abs() < 1e-9);
+        assert_eq!(service.usage_log().len(), 2, "both replies count towards the budget");
+        assert_eq!(service.cache().len(), 1, "only the valid reply is cached");
+    }
 }
 
 #[tokio::test]
