@@ -4,6 +4,8 @@
 //! Security and privacy invariants:
 //! - Incident titles, descriptions, and notes are treated as untrusted data and are never stored
 //!   in `SQLite` or printed verbatim.
+//! - `incident_fix` credit goes only to the person the provider records as resolving the incident,
+//!   and only when they already are a member. Their email is used for that lookup and dropped.
 //! - Outbound API requests enforce HTTPS (no userinfo, query, or fragment), a 512 KiB response
 //!   cap, credential redaction, and `FOGLINE_AIRGAPPED` egress blocking before any request runs.
 //! - Webhook verification uses constant-time HMAC-SHA256 (`hmac` + `sha2`) with zero short-circuit
@@ -27,11 +29,11 @@ use fogline_core::{
 };
 use fogline_platforms::transport::{HttpMethod, HttpRequest, HttpTransport, ReqwestTransport};
 use fogline_store::{
-    ComprehensionScoreRecord, MemberRole, ModuleIncidentStats, ModuleRecord, OrgEncryptionKey,
-    SignalRecord, SqliteStore, ViewerContext,
+    ComprehensionScoreRecord, IncidentMatch, MemberRole, ModuleIncidentStats, ModuleRecord,
+    OrgEncryptionKey, SignalRecord, SqliteStore, ViewerContext,
 };
 use hmac::{Hmac, KeyInit, Mac};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use url::Url;
@@ -62,8 +64,12 @@ pub const OPSGENIE_WEBHOOK_SECRET_ENV: &str = "FOGLINE_OPSGENIE_WEBHOOK_SECRET";
 
 /// Upper bound on raw HTTP response body bytes accepted from incident providers (512 KiB).
 pub const MAX_INCIDENT_RESPONSE_BYTES: usize = 512 * 1024;
-const MAX_PAGINATION_PAGES: usize = 10;
-const PAGE_LIMIT: usize = 100;
+/// Most incidents read in one sync. Hitting the cap is reported, never silent.
+const MAX_INCIDENTS_PER_SYNC: usize = 1_000;
+/// `PagerDuty` incidents are large (several KiB each), so pages stay small enough to fit in
+/// [`MAX_INCIDENT_RESPONSE_BYTES`].
+const PAGERDUTY_PAGE_LIMIT: usize = 25;
+const OPSGENIE_PAGE_LIMIT: usize = 100;
 const SECONDS_PER_DAY_I64: i64 = 86_400;
 const SECONDS_PER_DAY_F64: f64 = 86_400.0;
 const MAX_FIELD_CHARS: usize = 160;
@@ -159,8 +165,8 @@ pub struct IncidentCliArgs {
 /// Subcommands under `fogline incident`.
 #[derive(Subcommand)]
 pub enum IncidentAction {
-    /// Sync incidents from `PagerDuty` or Opsgenie, update module criticality, and record
-    /// idempotent `incident_fix` signals for resolved incidents.
+    /// Sync incidents from `PagerDuty` or Opsgenie, update module criticality, and credit each
+    /// resolved incident to the member the provider says resolved it.
     Sync(IncidentSyncArgs),
     /// Verify a `PagerDuty` or Opsgenie webhook HMAC-SHA256 signature in constant time.
     WebhookVerify(WebhookVerifyArgs),
@@ -189,10 +195,6 @@ pub struct IncidentSyncArgs {
     /// Opsgenie API region (`us` or `eu`).
     #[arg(long, value_enum, default_value_t = OpsgenieRegion::Us)]
     pub opsgenie_region: OpsgenieRegion,
-    /// Member email for attributing resolved `incident_fix` signals (defaults to
-    /// `git config user.email`).
-    #[arg(long)]
-    pub member: Option<String>,
     /// Local `SQLite` database path (defaults to `<path>/.fogline/fogline.db`).
     #[arg(long)]
     pub db: Option<PathBuf>,
@@ -311,6 +313,39 @@ pub struct NormalizedIncident {
     pub occurred_at: i64,
     /// Short tags or team labels for module matching.
     pub tags: Vec<String>,
+    /// Who the provider records as resolving the incident, when it names a person.
+    pub resolver: Option<Resolver>,
+}
+
+/// The person a provider records as resolving an incident.
+///
+/// Used only to look up an existing member; never stored or printed.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Resolver {
+    /// Email address given by the provider.
+    Email(String),
+    /// Provider user ID whose email needs a separate lookup (`PagerDuty`).
+    UserId(String),
+}
+
+impl fmt::Debug for Resolver {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Email(_) => "Email([REDACTED])",
+            Self::UserId(_) => "UserId([REDACTED])",
+        })
+    }
+}
+
+/// Incidents fetched from a provider, plus what the caller should tell the user about gaps.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FetchedIncidents {
+    /// Normalized incidents.
+    pub incidents: Vec<NormalizedIncident>,
+    /// Whether more incidents existed than [`MAX_INCIDENTS_PER_SYNC`].
+    pub truncated: bool,
+    /// Resolvers whose email could not be read, so their incidents credit nobody.
+    pub failed_user_lookups: usize,
 }
 
 /// HTTP-transport-backed client for `PagerDuty` v2 and Opsgenie v2.
@@ -334,7 +369,7 @@ impl<T: HttpTransport> IncidentClient<T> {
     ///
     /// Returns an error if air-gapped policy blocks the endpoint, HTTPS validation fails, the
     /// response exceeds [`MAX_INCIDENT_RESPONSE_BYTES`], HTTP fails, or JSON parsing fails.
-    pub async fn fetch_incidents(&self, since_secs: i64) -> Result<Vec<NormalizedIncident>> {
+    pub async fn fetch_incidents(&self, since_secs: i64) -> Result<FetchedIncidents> {
         let _ = validate_https_url(&self.config.base_url, self.config.provider.label())?;
         if self.airgapped {
             validate_airgapped_endpoint(&self.config.base_url)
@@ -351,16 +386,16 @@ impl<T: HttpTransport> IncidentClient<T> {
         &self,
         since_secs: i64,
         secrets: &[String],
-    ) -> Result<Vec<NormalizedIncident>> {
+    ) -> Result<FetchedIncidents> {
         let since_iso = format_rfc3339_utc(since_secs);
         let encoded_since =
             url::form_urlencoded::byte_serialize(since_iso.as_bytes()).collect::<String>();
-        let mut results = Vec::new();
+        let mut fetched = FetchedIncidents::default();
         let mut offset = 0usize;
 
-        for _ in 0..MAX_PAGINATION_PAGES {
+        loop {
             let url = format!(
-                "{}/incidents?since={encoded_since}&limit={PAGE_LIMIT}&offset={offset}",
+                "{}/incidents?since={encoded_since}&limit={PAGERDUTY_PAGE_LIMIT}&offset={offset}",
                 self.config.base_url
             );
             let req = HttpRequest {
@@ -375,21 +410,66 @@ impl<T: HttpTransport> IncidentClient<T> {
             let body = self.send_checked(req, secrets).await?;
             let (page, has_more) = parse_pagerduty_response(&body, since_secs)
                 .map_err(|e| anyhow::anyhow!("{}", redact_secrets(&e.to_string(), secrets)))?;
-            let page_len = page.len();
-            results.extend(page);
-            if !has_more || page_len == 0 {
+            fetched.incidents.extend(page);
+            if !has_more {
                 break;
             }
-            offset = offset.saturating_add(page_len);
+            offset += PAGERDUTY_PAGE_LIMIT;
+            if offset >= MAX_INCIDENTS_PER_SYNC {
+                fetched.truncated = true;
+                break;
+            }
         }
-        Ok(results)
+        self.resolve_pagerduty_emails(&mut fetched, secrets).await;
+        Ok(fetched)
+    }
+
+    /// Replace `PagerDuty` user IDs with the user's email, asking once per distinct user.
+    ///
+    /// A failed lookup (for example a token without the users scope, or a deleted user) leaves
+    /// the incident uncredited instead of failing the sync.
+    async fn resolve_pagerduty_emails(&self, fetched: &mut FetchedIncidents, secrets: &[String]) {
+        let mut emails: BTreeMap<String, Option<String>> = BTreeMap::new();
+        for incident in &mut fetched.incidents {
+            let Some(Resolver::UserId(user_id)) = incident.resolver.take() else {
+                continue;
+            };
+            if !emails.contains_key(&user_id) {
+                let email = self.fetch_pagerduty_email(&user_id, secrets).await.ok().flatten();
+                if email.is_none() {
+                    fetched.failed_user_lookups += 1;
+                }
+                emails.insert(user_id.clone(), email);
+            }
+            incident.resolver = emails.get(&user_id).cloned().flatten().map(Resolver::Email);
+        }
+    }
+
+    async fn fetch_pagerduty_email(
+        &self,
+        user_id: &str,
+        secrets: &[String],
+    ) -> Result<Option<String>> {
+        let req = HttpRequest {
+            method: HttpMethod::Get,
+            url: format!("{}/users/{user_id}", self.config.base_url),
+            headers: vec![
+                ("Accept".to_string(), "application/vnd.pagerduty+json;version=2".to_string()),
+                ("Authorization".to_string(), self.config.auth_header()),
+            ],
+            body: None,
+        };
+        let body = self.send_checked(req, secrets).await?;
+        let doc: Value =
+            serde_json::from_str(&body).context("invalid JSON returned by PagerDuty")?;
+        Ok(doc.pointer("/user/email").and_then(Value::as_str).and_then(normalize_email))
     }
 
     async fn fetch_opsgenie(
         &self,
         since_secs: i64,
         secrets: &[String],
-    ) -> Result<Vec<NormalizedIncident>> {
+    ) -> Result<FetchedIncidents> {
         let since_ms = since_secs.saturating_mul(1_000);
         let query = format!("createdAt>={since_ms}");
         let encoded_query =
@@ -397,12 +477,12 @@ impl<T: HttpTransport> IncidentClient<T> {
         let expected_origin =
             validate_https_url(&self.config.base_url, "Opsgenie")?.origin().ascii_serialization();
         let mut next_url = Some(format!(
-            "{}/v2/alerts?limit={PAGE_LIMIT}&query={encoded_query}",
+            "{}/v2/alerts?limit={OPSGENIE_PAGE_LIMIT}&query={encoded_query}",
             self.config.base_url
         ));
-        let mut results = Vec::new();
+        let mut fetched = FetchedIncidents::default();
 
-        for _ in 0..MAX_PAGINATION_PAGES {
+        for _ in 0..MAX_INCIDENTS_PER_SYNC / OPSGENIE_PAGE_LIMIT {
             let Some(url) = next_url.take() else {
                 break;
             };
@@ -426,10 +506,11 @@ impl<T: HttpTransport> IncidentClient<T> {
             let body = self.send_checked(req, secrets).await?;
             let (page, paging_next) = parse_opsgenie_response(&body, since_secs)
                 .map_err(|e| anyhow::anyhow!("{}", redact_secrets(&e.to_string(), secrets)))?;
-            results.extend(page);
+            fetched.incidents.extend(page);
             next_url = paging_next;
         }
-        Ok(results)
+        fetched.truncated = next_url.is_some();
+        Ok(fetched)
     }
 
     async fn send_checked(&self, req: HttpRequest, secrets: &[String]) -> Result<String> {
@@ -460,8 +541,9 @@ pub struct IncidentSyncReport {
     pub signals_recorded: usize,
     /// Resolved incident-module pairs skipped because `source_ref` already existed.
     pub signals_skipped_duplicate: usize,
-    /// Optional human-readable note when member attribution was skipped.
-    pub member_note: Option<String>,
+    /// Resolved incidents that credit nobody: resolved automatically, or by someone who isn't a
+    /// member of this repository.
+    pub uncredited_incidents: usize,
     /// Whether this run was a dry run.
     pub dry_run: bool,
 }
@@ -481,7 +563,7 @@ pub struct OnCallModuleRisk {
     pub criticality: f64,
     /// Whether the module is critical under resolved policy.
     pub is_critical: bool,
-    /// Number of `incident_fix` signals within the brief window.
+    /// Number of incidents matched to the module within the brief window.
     pub incidents: u32,
     /// Most recent incident timestamp (Unix seconds) within the window, if any.
     pub last_incident_at: Option<i64>,
@@ -529,7 +611,7 @@ pub struct OnCallReadinessBrief {
     pub critical_modules: usize,
     /// Critical modules with fewer than `min_experts` experts.
     pub uncovered_critical_modules: usize,
-    /// Total `incident_fix` signals recorded in the window across included modules.
+    /// Incidents in the window summed over included modules (one incident can touch several).
     pub total_incidents_window: u32,
     /// Ranked modules ordered by on-call risk (descending).
     pub modules: Vec<OnCallModuleRisk>,
@@ -585,21 +667,14 @@ fn run_sync(args: &IncidentSyncArgs) -> Result<()> {
     if !db_path.is_file() {
         bail!("no scan database at `{}`; run `fogline scan` first", db_path.display());
     }
-    let member_email = args
-        .member
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
-        .or_else(|| git_user_email(&args.path));
 
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .context("failed to initialize async runtime")?;
 
-    let report = rt.block_on(async move {
-        let incidents = client.fetch_incidents(since_secs).await?;
+    let (report, truncated, failed_user_lookups) = rt.block_on(async move {
+        let fetched = client.fetch_incidents(since_secs).await?;
         let store = SqliteStore::open_path(&db_path)
             .await
             .with_context(|| format!("failed to open store `{}`", db_path.display()))?;
@@ -607,18 +682,19 @@ fn run_sync(args: &IncidentSyncArgs) -> Result<()> {
             Some(repo) => repo.id,
             None => fallback_repo_id,
         };
-        apply_incident_sync(
+        let report = apply_incident_sync(
             &store,
             &repo_id,
             &resolved.policy,
             args.provider,
-            &incidents,
+            &fetched.incidents,
             &service_map,
-            member_email.as_deref(),
+            since_secs,
             now_secs,
             args.dry_run,
         )
-        .await
+        .await?;
+        anyhow::Ok((report, fetched.truncated, fetched.failed_user_lookups))
     })?;
 
     let mode = if report.dry_run { " (dry run)" } else { "" };
@@ -632,15 +708,33 @@ fn run_sync(args: &IncidentSyncArgs) -> Result<()> {
         report.signals_recorded,
         report.signals_skipped_duplicate
     );
-    if let Some(note) = report.member_note {
-        println!("note: {note}");
+    if report.uncredited_incidents > 0 {
+        println!(
+            "note: {} resolved incident(s) credit nobody, because they were resolved \
+             automatically or by someone who isn't a member of this repository. They still count \
+             towards criticality and the on-call brief.",
+            report.uncredited_incidents
+        );
+    }
+    if failed_user_lookups > 0 {
+        println!(
+            "note: could not read the email of {failed_user_lookups} {} user(s), so incidents they \
+             resolved credit nobody. Check that the API token can read users.",
+            report.provider.label()
+        );
+    }
+    if truncated {
+        println!(
+            "note: only the first {MAX_INCIDENTS_PER_SYNC} incidents were read. Use a smaller \
+             --since-days to cover the rest."
+        );
     }
     Ok(())
 }
 
-/// Apply normalized incidents to `store`: recompute normalized `CriticalityInputs.incidents`,
-/// update stored module criticality, and record idempotent `incident_fix` signals for resolved
-/// incidents when an existing member email is resolved.
+/// Apply normalized incidents to `store`: record which modules they touch, recompute normalized
+/// `CriticalityInputs.incidents` over every incident since `since_secs` (from all providers), and
+/// record idempotent `incident_fix` signals for the members who resolved them.
 ///
 /// # Errors
 ///
@@ -653,167 +747,166 @@ pub async fn apply_incident_sync(
     provider: IncidentProvider,
     incidents: &[NormalizedIncident],
     service_map: &BTreeMap<String, String>,
-    member_email: Option<&str>,
+    since_secs: i64,
     now_secs: i64,
     dry_run: bool,
 ) -> Result<IncidentSyncReport> {
     let modules = store.list_repo_modules(repo_id).await?;
-    let mut matched_by_module: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut resolved_pairs: Vec<(&NormalizedIncident, &ModuleRecord)> = Vec::new();
-    let mut seen_resolved: BTreeSet<(String, String)> = BTreeSet::new();
-    let mut matched_incident_ids: BTreeSet<&str> = BTreeSet::new();
+    let mut matches: BTreeMap<String, IncidentMatch> = BTreeMap::new();
+    let mut resolved: BTreeMap<String, (&NormalizedIncident, Vec<&ModuleRecord>)> = BTreeMap::new();
 
     for incident in incidents {
         let targets = match_incident_modules(incident, &modules, service_map);
-        if targets.is_empty() {
-            continue;
-        }
-        matched_incident_ids.insert(&incident.id);
-        for module in targets {
-            matched_by_module.entry(module.id.clone()).or_default().insert(incident.id.clone());
-            if incident.is_resolved
-                && seen_resolved.insert((incident.id.clone(), module.id.clone()))
-            {
-                resolved_pairs.push((incident, module));
-            }
+        let incident_ref = format!("{}:{}", provider.as_str(), sanitize_id(&incident.id));
+        matches.insert(
+            incident_ref.clone(),
+            IncidentMatch {
+                incident_ref: incident_ref.clone(),
+                occurred_at: incident.occurred_at.min(now_secs),
+                module_ids: targets.iter().map(|m| m.id.clone()).collect(),
+            },
+        );
+        if incident.is_resolved && !targets.is_empty() {
+            resolved.insert(incident_ref, (incident, targets));
         }
     }
+    let matched_incidents = matches.values().filter(|m| !m.module_ids.is_empty()).count();
 
+    // Everything already stored in the window, with the fetched incidents' mappings replaced.
+    let mut incidents_by_module: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (module_id, incident_ref) in store.list_module_incident_refs(repo_id, since_secs).await? {
+        if !matches.contains_key(&incident_ref) {
+            incidents_by_module.entry(module_id).or_default().insert(incident_ref);
+        }
+    }
+    for m in matches.values().filter(|m| m.occurred_at >= since_secs) {
+        for module_id in &m.module_ids {
+            incidents_by_module
+                .entry(module_id.clone())
+                .or_default()
+                .insert(m.incident_ref.clone());
+        }
+    }
+    if !dry_run {
+        let rows: Vec<IncidentMatch> = matches.into_values().collect();
+        store.replace_module_incidents(repo_id, &rows).await?;
+    }
     let modules_updated =
-        update_matched_criticalities(store, &modules, &matched_by_module, policy, dry_run).await?;
+        update_incident_criticalities(store, &modules, &incidents_by_module, policy, dry_run)
+            .await?;
 
     let mut signals_recorded = 0usize;
     let mut signals_skipped_duplicate = 0usize;
-    let mut member_note = None;
+    let mut uncredited_incidents = 0usize;
+    let mut affected: BTreeSet<(String, String)> = BTreeSet::new();
 
-    if !resolved_pairs.is_empty() {
-        let (resolved_member, note) =
-            resolve_sync_member(store, member_email, resolved_pairs.len()).await?;
-        member_note = note;
-
-        if let Some(member) = resolved_member {
-            let mut affected_modules: BTreeSet<String> = BTreeSet::new();
-            for (incident, module) in resolved_pairs {
-                let norm_root = normalize_rel_path(&module.root_path);
-                let source_ref = format!(
-                    "incident:{}:{}:{norm_root}",
-                    provider.as_str(),
-                    sanitize_id(&incident.id)
-                );
-                let sig_id = format!("sig:incident:{}", &sha256_hex(source_ref.as_bytes())[..24]);
-                let evidence = json!({
-                    "provider": provider.as_str(),
-                    "incident_id": sanitize_id(&incident.id),
-                    "service": truncate_chars(&incident.service, MAX_FIELD_CHARS),
-                    "module_root": norm_root,
-                });
-                let signal = SignalRecord {
-                    id: sig_id,
-                    member_id: member.id.clone(),
-                    module_id: module.id.clone(),
-                    kind: SignalKind::IncidentFix,
-                    quality: Some(1.0),
-                    occurred_at: incident.occurred_at.min(now_secs),
-                    source_ref,
-                    evidence_json: evidence.to_string(),
-                };
-                if dry_run {
-                    signals_recorded += 1;
-                } else if store.record_signal(&signal).await? {
-                    signals_recorded += 1;
-                    affected_modules.insert(module.id.clone());
-                } else {
-                    signals_skipped_duplicate += 1;
-                }
-            }
-            if !dry_run {
-                for module_id in affected_modules {
-                    recompute_member_module_score(store, &member.id, &module_id, policy, now_secs)
-                        .await?;
-                }
+    for (incident, targets) in resolved.into_values() {
+        let member = match &incident.resolver {
+            Some(Resolver::Email(email)) => store.get_member_by_email(email).await?,
+            Some(Resolver::UserId(_)) | None => None,
+        };
+        let Some(member) = member else {
+            uncredited_incidents += 1;
+            continue;
+        };
+        for module in targets {
+            let signal = incident_fix_signal(provider, incident, module, &member.id, now_secs);
+            if dry_run {
+                signals_recorded += 1;
+            } else if store.record_signal(&signal).await? {
+                signals_recorded += 1;
+                affected.insert((member.id.clone(), module.id.clone()));
+            } else {
+                signals_skipped_duplicate += 1;
             }
         }
+    }
+    for (member_id, module_id) in affected {
+        recompute_member_module_score(store, &member_id, &module_id, policy, now_secs).await?;
     }
 
     Ok(IncidentSyncReport {
         provider,
         fetched: incidents.len(),
-        matched_incidents: matched_incident_ids.len(),
+        matched_incidents,
         modules_updated,
         signals_recorded,
         signals_skipped_duplicate,
-        member_note,
+        uncredited_incidents,
         dry_run,
     })
 }
 
-async fn update_matched_criticalities(
+fn incident_fix_signal(
+    provider: IncidentProvider,
+    incident: &NormalizedIncident,
+    module: &ModuleRecord,
+    member_id: &str,
+    now_secs: i64,
+) -> SignalRecord {
+    let norm_root = normalize_rel_path(&module.root_path);
+    let source_ref =
+        format!("incident:{}:{}:{norm_root}", provider.as_str(), sanitize_id(&incident.id));
+    let evidence = json!({
+        "provider": provider.as_str(),
+        "incident_id": sanitize_id(&incident.id),
+        "service": truncate_chars(&incident.service, MAX_FIELD_CHARS),
+        "module_root": norm_root,
+    });
+    SignalRecord {
+        id: format!("sig:incident:{}", &sha256_hex(source_ref.as_bytes())[..24]),
+        member_id: member_id.to_string(),
+        module_id: module.id.clone(),
+        kind: SignalKind::IncidentFix,
+        quality: Some(1.0),
+        occurred_at: incident.occurred_at.min(now_secs),
+        source_ref,
+        evidence_json: evidence.to_string(),
+    }
+}
+
+/// Recompute criticality for every module that has incidents in the window or had some before.
+async fn update_incident_criticalities(
     store: &SqliteStore,
     modules: &[ModuleRecord],
-    matched_by_module: &BTreeMap<String, BTreeSet<String>>,
+    incidents_by_module: &BTreeMap<String, BTreeSet<String>>,
     policy: &Policy,
     dry_run: bool,
 ) -> Result<usize> {
-    let max_incidents = matched_by_module.values().map(BTreeSet::len).max().unwrap_or(0);
-    if max_incidents == 0 {
-        return Ok(0);
-    }
+    let max_incidents = incidents_by_module.values().map(BTreeSet::len).max().unwrap_or(0).max(1);
     let mut updated = 0usize;
     for module in modules {
-        let Some(inc_ids) = matched_by_module.get(&module.id) else {
+        let count = incidents_by_module.get(&module.id).map_or(0, BTreeSet::len);
+        let stored = StoredCriticality::parse(&module.criticality_inputs_json);
+        if count == 0 && stored.inputs.incidents <= 0.0 {
             continue;
-        };
+        }
         #[allow(clippy::cast_precision_loss)]
-        let norm_incidents = (inc_ids.len() as f64 / max_incidents as f64).clamp(0.0, 1.0);
-        let (mut inputs, is_legacy) =
-            parse_criticality_inputs_with_legacy(&module.criticality_inputs_json);
-        inputs.incidents = norm_incidents;
-        let raw_crit = if is_legacy && module.criticality > 0.0 {
-            (module.criticality + norm_incidents * policy.scoring.criticality_weights.incidents)
-                .clamp(0.0, 1.0)
+        let norm_incidents = (count as f64 / max_incidents as f64).clamp(0.0, 1.0);
+        let inputs = CriticalityInputs { incidents: norm_incidents, ..stored.inputs };
+        let (raw_crit, inputs_json) = if stored.is_partial {
+            // Churn and fan-in were never stored, so shift the stored score instead of
+            // recomputing it from zeros, and keep the row marked as partial.
+            let change = norm_incidents - stored.inputs.incidents;
+            let shifted =
+                change.mul_add(policy.scoring.criticality_weights.incidents, module.criticality);
+            (shifted.clamp(0.0, 1.0), json!({ "incidents": norm_incidents }).to_string())
         } else {
-            criticality(inputs, &policy.scoring.criticality_weights)
+            let json = criticality_inputs_json(inputs, stored.listed_critical)
+                .context("failed to serialize criticality inputs")?;
+            (criticality(inputs, &policy.scoring.criticality_weights), json)
         };
         let norm_path = normalize_rel_path(&module.root_path);
-        let listed_critical =
-            policy.scoring.critical_paths.iter().any(|p| glob_match(p, &norm_path));
+        let listed_critical = stored.listed_critical
+            || policy.scoring.critical_paths.iter().any(|p| glob_match(p, &norm_path));
         let new_crit =
             effective_criticality(raw_crit, listed_critical, policy.scoring.critical_threshold);
-        let inputs_json =
-            serde_json::to_string(&inputs).context("failed to serialize criticality inputs")?;
         if !dry_run {
             store.update_module_criticality(&module.id, new_crit, &inputs_json).await?;
         }
         updated += 1;
     }
     Ok(updated)
-}
-
-async fn resolve_sync_member(
-    store: &SqliteStore,
-    member_email: Option<&str>,
-    resolved_count: usize,
-) -> Result<(Option<fogline_store::MemberRecord>, Option<String>)> {
-    let Some(email) = member_email.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Ok((
-            None,
-            Some(format!(
-                "skipped recording {resolved_count} resolved incident_fix signal(s): no member \
-                 email resolved (set `git config user.email` or pass --member <EMAIL>); \
-                 criticality updates were still applied"
-            )),
-        ));
-    };
-    if let Some(member) = store.get_member_by_email(email).await? {
-        return Ok((Some(member), None));
-    }
-    Ok((
-        None,
-        Some(format!(
-            "skipped recording {resolved_count} resolved incident_fix signal(s): no existing \
-             member matched `{email}`; criticality updates were still applied"
-        )),
-    ))
 }
 
 async fn recompute_member_module_score(
@@ -1115,11 +1208,11 @@ fn module_risk_from_stats(
             stat.experts, policy.scoring.min_experts
         ));
     }
-    if stat.incident_fix_count_window > 0 {
+    if stat.incident_count_window > 0 {
         prep_items.push(format!(
-            "{} incident fix(es) in last {window_days} day(s): review runbooks and recent \
+            "{} incident(s) in last {window_days} day(s): review runbooks and recent \
              decisions for `{}`.",
-            stat.incident_fix_count_window, stat.root_path
+            stat.incident_count_window, stat.root_path
         ));
     }
     if stat.experts < policy.scoring.min_experts && stat.ai_share >= 0.5 {
@@ -1140,7 +1233,7 @@ fn module_risk_from_stats(
         language: stat.language,
         criticality: eff_crit,
         is_critical: critical,
-        incidents: stat.incident_fix_count_window,
+        incidents: stat.incident_count_window,
         last_incident_at: stat.last_incident_at,
         experts: stat.experts,
         min_experts: policy.scoring.min_experts,
@@ -1455,6 +1548,8 @@ fn parse_pagerduty_response(
             .and_then(parse_timestamp_value)
             .unwrap_or(fallback_secs);
 
+        let resolver = if is_resolved { pagerduty_resolver(item) } else { None };
+
         // Intentionally ignore untrusted `title`, `summary`, `description`, and `notes`.
         out.push(NormalizedIncident {
             id: sanitize_id(raw_id),
@@ -1462,6 +1557,7 @@ fn parse_pagerduty_response(
             is_resolved,
             occurred_at,
             tags,
+            resolver,
         });
     }
     Ok((out, has_more))
@@ -1528,6 +1624,14 @@ fn parse_opsgenie_response(
             .and_then(parse_timestamp_value)
             .unwrap_or(fallback_secs);
 
+        // `report.closedBy` is a username, which in Opsgenie is an email for people.
+        let resolver = item
+            .pointer("/report/closedBy")
+            .and_then(Value::as_str)
+            .filter(|_| is_resolved)
+            .and_then(normalize_email)
+            .map(Resolver::Email);
+
         // Intentionally ignore untrusted `message`, `description`, and `details`.
         out.push(NormalizedIncident {
             id: sanitize_id(raw_id),
@@ -1535,42 +1639,77 @@ fn parse_opsgenie_response(
             is_resolved,
             occurred_at,
             tags,
+            resolver,
         });
     }
     Ok((out, paging_next))
 }
 
-fn parse_criticality_inputs_with_legacy(raw: &str) -> (CriticalityInputs, bool) {
-    #[derive(Deserialize, Default)]
-    struct PartialInputs {
-        #[serde(default)]
-        churn: f64,
-        #[serde(default)]
-        incidents: f64,
-        #[serde(default)]
-        fanin: f64,
-        #[serde(default)]
-        override_boost: f64,
-    }
-    let is_legacy = serde_json::from_str::<Value>(raw)
-        .ok()
-        .and_then(|v| v.as_object().cloned())
-        .is_none_or(|obj| !obj.contains_key("churn") && !obj.contains_key("fanin"));
-    let parsed: PartialInputs = serde_json::from_str(raw).unwrap_or_default();
-    (
-        CriticalityInputs {
-            churn: parsed.churn,
-            incidents: parsed.incidents,
-            fanin: parsed.fanin,
-            override_boost: parsed.override_boost,
-        },
-        is_legacy,
-    )
+/// Module criticality inputs as stored in `modules.criticality_inputs_json`.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct StoredCriticality {
+    /// Normalized inputs; missing ones are `0.0`.
+    pub(crate) inputs: CriticalityInputs,
+    /// Whether the last scan matched the module, or a file in it, to `critical_paths`.
+    pub(crate) listed_critical: bool,
+    /// Whether the row lacks churn and fan-in, so criticality can't be recomputed from it.
+    is_partial: bool,
 }
 
-#[cfg(test)]
-fn parse_criticality_inputs(raw: &str) -> CriticalityInputs {
-    parse_criticality_inputs_with_legacy(raw).0
+impl StoredCriticality {
+    pub(crate) fn parse(raw: &str) -> Self {
+        let doc: Value = serde_json::from_str(raw).unwrap_or_default();
+        let num = |key: &str| doc.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+        Self {
+            inputs: CriticalityInputs {
+                churn: num("churn"),
+                incidents: num("incidents"),
+                fanin: num("fanin"),
+                override_boost: num("override_boost"),
+            },
+            listed_critical: doc.get("listed_critical").and_then(Value::as_bool).unwrap_or(false),
+            is_partial: doc.get("churn").is_none() && doc.get("fanin").is_none(),
+        }
+    }
+}
+
+/// Serialize criticality inputs plus whether policy lists the module as critical. A scan knows
+/// that from the module's files; an incident sync only has the module's root path.
+pub(crate) fn criticality_inputs_json(
+    inputs: CriticalityInputs,
+    listed_critical: bool,
+) -> serde_json::Result<String> {
+    #[derive(Serialize)]
+    struct Stored {
+        #[serde(flatten)]
+        inputs: CriticalityInputs,
+        listed_critical: bool,
+    }
+    serde_json::to_string(&Stored { inputs, listed_critical })
+}
+
+/// Trim an email and drop anything that isn't shaped like one (for example an API key name).
+fn normalize_email(raw: &str) -> Option<String> {
+    let email = raw.trim();
+    let (local, domain) = email.split_once('@')?;
+    (!local.is_empty() && !domain.is_empty()).then(|| email.to_string())
+}
+
+/// The user who last changed a resolved `PagerDuty` incident's status, which is its resolver.
+/// Services and integrations (auto-resolve) aren't people, so they give `None`.
+fn pagerduty_resolver(incident: &Value) -> Option<Resolver> {
+    let actor = incident.get("last_status_change_by")?;
+    let kind = actor.get("type").and_then(Value::as_str)?;
+    if !matches!(kind, "user" | "user_reference") {
+        return None;
+    }
+    if let Some(email) = actor.get("email").and_then(Value::as_str).and_then(normalize_email) {
+        return Some(Resolver::Email(email));
+    }
+    // The ID becomes a URL path segment, so accept only what PagerDuty IDs look like.
+    let id = actor.get("id").and_then(Value::as_str)?;
+    (!id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .then(|| Resolver::UserId(id.to_string()))
 }
 
 fn enforce_response_bounds(headers: &[(String, String)], body: &str, provider: &str) -> Result<()> {
@@ -1890,7 +2029,7 @@ mod tests {
         )
         .expect("cfg");
         let client = IncidentClient::new(cfg, transport.clone(), false);
-        let incidents = client.fetch_incidents(1_700_000_000).await.expect("fetch");
+        let incidents = client.fetch_incidents(1_700_000_000).await.expect("fetch").incidents;
         assert_eq!(incidents.len(), 1);
         assert_eq!(incidents[0].id, "PINC123");
         assert_eq!(incidents[0].service, "payments-api");
@@ -1909,6 +2048,113 @@ mod tests {
         assert!(reqs[0].headers.iter().any(|(k, v)| {
             k.eq_ignore_ascii_case("accept") && v == "application/vnd.pagerduty+json;version=2"
         }));
+    }
+
+    /// Serves `/incidents` pages and `/users/{id}` from fixed JSON.
+    #[derive(Clone)]
+    struct PagerDutyMock {
+        urls: Arc<Mutex<Vec<String>>>,
+        incidents: Vec<Value>,
+    }
+
+    impl HttpTransport for PagerDutyMock {
+        fn send(&self, req: HttpRequest) -> TransportFuture<'_> {
+            self.urls.lock().expect("lock").push(req.url.clone());
+            let url = Url::parse(&req.url).expect("url");
+            let (status, body) = match url.path() {
+                "/incidents" => {
+                    let offset: usize = url
+                        .query_pairs()
+                        .find(|(k, _)| k == "offset")
+                        .and_then(|(_, v)| v.parse().ok())
+                        .expect("offset");
+                    let end = (offset + PAGERDUTY_PAGE_LIMIT).min(self.incidents.len());
+                    let page = &self.incidents[offset..end];
+                    (200, json!({ "incidents": page, "more": end < self.incidents.len() }))
+                }
+                "/users/PBOB" => (200, json!({ "user": { "email": "bob.secret@example.com" } })),
+                _ => (403, json!({ "error": "forbidden" })),
+            };
+            let body = body.to_string();
+            Box::pin(async move { Ok(HttpResponse { status, headers: vec![], body }) })
+        }
+    }
+
+    fn pd_client(incidents: Vec<Value>) -> (IncidentClient<PagerDutyMock>, PagerDutyMock) {
+        let mock = PagerDutyMock { urls: Arc::default(), incidents };
+        let cfg =
+            IncidentConfig::new(IncidentProvider::Pagerduty, DEFAULT_PAGERDUTY_API_URL, "tok")
+                .expect("cfg");
+        (IncidentClient::new(cfg, mock.clone(), false), mock)
+    }
+
+    fn pd_incident(id: &str, status: &str, changed_by: &Value) -> Value {
+        json!({ "id": id, "status": status, "last_status_change_by": changed_by })
+    }
+
+    #[tokio::test]
+    async fn pagerduty_resolver_email_is_looked_up_once_per_person() {
+        let bob = json!({ "id": "PBOB", "type": "user_reference" });
+        let (client, mock) = pd_client(vec![
+            pd_incident("P1", "resolved", &bob),
+            pd_incident("P2", "resolved", &bob),
+            // Auto-resolved by the monitoring integration.
+            pd_incident("P3", "resolved", &json!({ "id": "PSVC", "type": "service_reference" })),
+            // Acknowledged only: whoever did that hasn't fixed anything yet.
+            pd_incident("P4", "acknowledged", &bob),
+            pd_incident("P5", "resolved", &json!({ "id": "PGONE", "type": "user_reference" })),
+            pd_incident("P6", "resolved", &json!({ "id": "../x", "type": "user_reference" })),
+        ]);
+        let fetched = client.fetch_incidents(1_700_000_000).await.expect("fetch");
+        let resolvers: Vec<_> = fetched.incidents.iter().map(|i| i.resolver.clone()).collect();
+        let bob = Some(Resolver::Email("bob.secret@example.com".into()));
+        assert_eq!(resolvers, vec![bob.clone(), bob, None, None, None, None]);
+        assert_eq!(fetched.failed_user_lookups, 1);
+        assert!(!fetched.truncated);
+        assert!(!format!("{fetched:?}").contains("bob.secret"), "email in Debug output");
+
+        let users: Vec<_> = mock
+            .urls
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter(|u| u.contains("/users/"))
+            .cloned()
+            .collect();
+        assert_eq!(
+            users,
+            vec!["https://api.pagerduty.com/users/PBOB", "https://api.pagerduty.com/users/PGONE"]
+        );
+    }
+
+    #[tokio::test]
+    async fn pagerduty_reads_every_page_and_reports_the_cap() {
+        let many = |n: usize| -> Vec<Value> {
+            (0..n).map(|i| pd_incident(&format!("P{i}"), "triggered", &Value::Null)).collect()
+        };
+        let (client, _) = pd_client(many(60));
+        let fetched = client.fetch_incidents(1_700_000_000).await.expect("fetch");
+        assert_eq!((fetched.incidents.len(), fetched.truncated), (60, false));
+
+        let (client, _) = pd_client(many(MAX_INCIDENTS_PER_SYNC + 1));
+        let fetched = client.fetch_incidents(1_700_000_000).await.expect("fetch");
+        assert_eq!((fetched.incidents.len(), fetched.truncated), (MAX_INCIDENTS_PER_SYNC, true));
+    }
+
+    #[test]
+    fn opsgenie_resolver_comes_from_the_close_report() {
+        let alert =
+            |status: &str, report: &Value| json!({ "id": "a", "status": status, "report": report });
+        let body = json!({ "data": [
+            alert("closed", &json!({ "closedBy": "alice.secret@example.com" })),
+            alert("closed", &json!({ "closedBy": "Datadog integration" })),
+            alert("closed", &Value::Null),
+            alert("open", &json!({ "acknowledgedBy": "alice.secret@example.com" })),
+        ]});
+        let (list, _) = parse_opsgenie_response(&body.to_string(), 0).expect("parse");
+        let resolvers: Vec<_> = list.into_iter().map(|i| i.resolver).collect();
+        let alice = Some(Resolver::Email("alice.secret@example.com".into()));
+        assert_eq!(resolvers, vec![alice, None, None, None]);
     }
 
     #[tokio::test]
@@ -1945,7 +2191,7 @@ mod tests {
             )
             .expect("cfg");
             let client = IncidentClient::new(cfg, transport.clone(), false);
-            let list = client.fetch_incidents(1_700_000_000).await.expect("fetch");
+            let list = client.fetch_incidents(1_700_000_000).await.expect("fetch").incidents;
             assert_eq!(list.len(), 1);
             assert!(list[0].is_resolved);
             assert_eq!(list[0].service, "checkout");
@@ -2149,63 +2395,162 @@ mod tests {
             is_resolved: true,
             occurred_at: 1_700_001_000,
             tags: vec![],
+            resolver: Some(Resolver::Email("Alice.Secret@example.com".into())),
         }];
         let service_map =
             parse_service_map(&["auth-service=src/auth".to_string()]).expect("service map");
 
-        let r0 = apply_incident_sync(
-            &store,
-            "repo:test",
-            &policy,
-            IncidentProvider::Pagerduty,
-            &incidents,
-            &service_map,
-            None,
-            1_700_002_000,
-            false,
-        )
-        .await
-        .expect("sync without member");
-        assert_eq!(r0.modules_updated, 1);
-        assert_eq!(r0.signals_recorded, 0);
-        assert!(r0.member_note.is_some());
+        let r1 = sync(&store, &policy, &incidents, &service_map, false).await;
+        assert_eq!((r1.modules_updated, r1.signals_recorded, r1.uncredited_incidents), (1, 1, 0));
 
         let mod_after = store.get_module("mod:auth").await.expect("get").expect("mod");
-        let parsed_inputs = parse_criticality_inputs(&mod_after.criticality_inputs_json);
+        let parsed_inputs = StoredCriticality::parse(&mod_after.criticality_inputs_json).inputs;
         assert!((parsed_inputs.incidents - 1.0).abs() < 1e-9);
         assert!((parsed_inputs.churn - 0.5).abs() < 1e-9);
         assert!(mod_after.criticality > 0.5);
 
-        let r1 = apply_incident_sync(
-            &store,
-            "repo:test",
-            &policy,
-            IncidentProvider::Pagerduty,
-            &incidents,
-            &service_map,
-            Some("alice.secret@example.com"),
-            1_700_002_000,
-            false,
-        )
-        .await
-        .expect("sync 1");
-        assert_eq!(r1.signals_recorded, 1);
-
-        let r2 = apply_incident_sync(
-            &store,
-            "repo:test",
-            &policy,
-            IncidentProvider::Pagerduty,
-            &incidents,
-            &service_map,
-            Some("alice.secret@example.com"),
-            1_700_002_000,
-            false,
-        )
-        .await
-        .expect("sync 2");
+        let r2 = sync(&store, &policy, &incidents, &service_map, false).await;
         assert_eq!(r2.signals_recorded, 0);
         assert_eq!(r2.signals_skipped_duplicate, 1);
+    }
+
+    /// Sync into the seeded test repository with a window that starts before every fixture.
+    async fn sync(
+        store: &SqliteStore,
+        policy: &Policy,
+        incidents: &[NormalizedIncident],
+        service_map: &BTreeMap<String, String>,
+        dry_run: bool,
+    ) -> IncidentSyncReport {
+        apply_incident_sync(
+            store,
+            "repo:test",
+            policy,
+            IncidentProvider::Pagerduty,
+            incidents,
+            service_map,
+            1_700_000_000,
+            1_700_002_000,
+            dry_run,
+        )
+        .await
+        .expect("sync")
+    }
+
+    fn auth_incident(id: &str, resolver: Option<&str>) -> NormalizedIncident {
+        NormalizedIncident {
+            id: id.into(),
+            service: "auth".into(),
+            is_resolved: true,
+            occurred_at: 1_700_001_000,
+            tags: vec![],
+            resolver: resolver.map(|e| Resolver::Email(e.into())),
+        }
+    }
+
+    async fn incident_fix_count(store: &SqliteStore, member_id: &str) -> usize {
+        store
+            .list_member_signals_for_module(member_id, "mod:auth")
+            .await
+            .expect("signals")
+            .iter()
+            .filter(|s| s.kind == SignalKind::IncidentFix)
+            .count()
+    }
+
+    #[tokio::test]
+    async fn only_the_recorded_resolver_is_credited() {
+        let store = SqliteStore::open_in_memory().await.expect("store");
+        let policy = Policy::from_preset(fogline_core::Preset::Balanced);
+        let enc_key = OrgEncryptionKey::from_secret("test-knowledge-secret").expect("key");
+        seed_incident_test_store(&store, &enc_key).await;
+
+        let incidents = [
+            auth_incident("BY-BOB", Some("bob.secret@example.com")),
+            auth_incident("AUTO", None),
+            auth_incident("OUTSIDER", Some("contractor@example.net")),
+            NormalizedIncident {
+                resolver: Some(Resolver::UserId("PUNREAD".into())),
+                ..auth_incident("UNREADABLE", None)
+            },
+        ];
+        let map = BTreeMap::new();
+        let preview = sync(&store, &policy, &incidents, &map, true).await;
+        assert_eq!((preview.signals_recorded, preview.uncredited_incidents), (1, 3));
+        assert_eq!(incident_fix_count(&store, "member:bob").await, 0, "dry run wrote a signal");
+        assert_eq!(store.list_module_incident_refs("repo:test", 0).await.expect("refs"), vec![]);
+
+        let report = sync(&store, &policy, &incidents, &map, false).await;
+        assert_eq!((report.signals_recorded, report.uncredited_incidents), (1, 3));
+        assert_eq!(incident_fix_count(&store, "member:bob").await, 1);
+        assert_eq!(incident_fix_count(&store, "member:alice").await, 0);
+
+        // Uncredited incidents still count for the module.
+        let stats =
+            store.list_module_incident_stats("repo:test", 1_700_000_000, 0.6).await.expect("stats");
+        assert_eq!(stats[0].incident_count_window, 4);
+        for signal in
+            store.list_member_signals_for_module("member:bob", "mod:auth").await.expect("signals")
+        {
+            assert!(!signal.evidence_json.contains('@'), "email stored: {}", signal.evidence_json);
+        }
+    }
+
+    #[tokio::test]
+    async fn criticality_counts_every_provider_and_drops_when_incidents_age_out() {
+        let store = SqliteStore::open_in_memory().await.expect("store");
+        let policy = Policy::from_preset(fogline_core::Preset::Balanced);
+        let enc_key = OrgEncryptionKey::from_secret("test-knowledge-secret").expect("key");
+        seed_incident_test_store(&store, &enc_key).await;
+        let map = BTreeMap::new();
+        let base = criticality(
+            CriticalityInputs { churn: 0.5, incidents: 0.0, fanin: 0.2, override_boost: 0.0 },
+            &policy.scoring.criticality_weights,
+        );
+
+        sync(&store, &policy, &[auth_incident("A", None)], &map, false).await;
+        // A later sync that returns nothing keeps the stored incident in the window.
+        let r = sync(&store, &policy, &[], &map, false).await;
+        assert_eq!(r.modules_updated, 1);
+        let after = store.get_module("mod:auth").await.expect("get").expect("mod");
+        assert!(after.criticality > base);
+
+        // Once the window moves past it, criticality goes back to what churn and fan-in give.
+        apply_incident_sync(
+            &store,
+            "repo:test",
+            &policy,
+            IncidentProvider::Opsgenie,
+            &[],
+            &map,
+            1_700_001_500,
+            1_700_002_000,
+            false,
+        )
+        .await
+        .expect("sync");
+        let after = store.get_module("mod:auth").await.expect("get").expect("mod");
+        assert!((after.criticality - base).abs() < 1e-9, "{}", after.criticality);
+    }
+
+    #[tokio::test]
+    async fn sync_keeps_the_floor_of_modules_listed_through_a_file() {
+        let store = SqliteStore::open_in_memory().await.expect("store");
+        let mut policy = Policy::from_preset(fogline_core::Preset::Balanced);
+        // Matches a file in the module, not its root path, so only the scan could tell.
+        policy.scoring.critical_paths = vec!["src/auth/login.rs".into()];
+        let enc_key = OrgEncryptionKey::from_secret("test-knowledge-secret").expect("key");
+        seed_incident_test_store(&store, &enc_key).await;
+        let inputs =
+            CriticalityInputs { churn: 0.0, incidents: 1.0, fanin: 0.0, override_boost: 0.0 };
+        let json = criticality_inputs_json(inputs, true).expect("json");
+        store.update_module_criticality("mod:auth", 0.5, &json).await.expect("seed");
+
+        let r = sync(&store, &policy, &[], &BTreeMap::new(), false).await;
+        assert_eq!(r.modules_updated, 1);
+        let after = store.get_module("mod:auth").await.expect("get").expect("mod");
+        assert!((after.criticality - policy.scoring.critical_threshold).abs() < 1e-9);
+        assert!(StoredCriticality::parse(&after.criticality_inputs_json).listed_critical);
     }
 
     #[tokio::test]
@@ -2243,6 +2588,7 @@ mod tests {
             is_resolved: false,
             occurred_at: 1_700_001_000,
             tags: vec![],
+            resolver: Some(Resolver::Email("Alice.Secret@example.com".into())),
         }];
         let service_map =
             parse_service_map(&["auth-service=src/auth".to_string()]).expect("service map");
@@ -2254,7 +2600,7 @@ mod tests {
             IncidentProvider::Pagerduty,
             &incidents,
             &service_map,
-            None,
+            1_700_000_000,
             1_700_002_000,
             false,
         )
@@ -2283,6 +2629,7 @@ mod tests {
             is_resolved: true,
             occurred_at: 1_700_001_000,
             tags: vec![],
+            resolver: Some(Resolver::Email("Alice.Secret@example.com".into())),
         }];
         let service_map =
             parse_service_map(&["auth-service=src/auth".to_string()]).expect("service map");
@@ -2293,7 +2640,7 @@ mod tests {
             IncidentProvider::Pagerduty,
             &incidents,
             &service_map,
-            Some("alice.secret@example.com"),
+            1_700_000_000,
             1_700_002_000,
             false,
         )

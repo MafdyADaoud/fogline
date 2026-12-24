@@ -15,6 +15,8 @@ use fogline_platforms::transport::{HttpMethod, HttpRequest, HttpTransport, Reqwe
 use serde_json::{Value, json};
 use url::Url;
 
+use crate::llm_env::{is_airgapped, validate_airgapped_endpoint};
+
 /// Default Linear GraphQL API endpoint.
 pub const DEFAULT_LINEAR_ENDPOINT: &str = "https://api.linear.app/graphql";
 
@@ -257,6 +259,20 @@ impl TicketBackend {
         Ok(None)
     }
 
+    /// Refuse a tracker outside the local network when `airgapped` is set.
+    fn check_egress(&self, airgapped: bool) -> Result<()> {
+        if !airgapped {
+            return Ok(());
+        }
+        let (label, url) = match self {
+            Self::Jira(cfg) => ("Jira", &cfg.base_url),
+            Self::Linear(cfg) => ("Linear", &cfg.endpoint_url),
+        };
+        validate_airgapped_endpoint(url)
+            .map_err(|msg| anyhow::anyhow!("{msg}"))
+            .with_context(|| format!("{label} ticket context is not available in air-gapped mode"))
+    }
+
     fn secrets(&self) -> Vec<String> {
         match self {
             Self::Jira(cfg) => cfg.secrets(),
@@ -278,11 +294,13 @@ impl TicketClient<ReqwestTransport> {
     ///
     /// # Errors
     ///
-    /// Returns an error if tracker configuration is incomplete/invalid or TLS client init fails.
+    /// Returns an error if tracker configuration is incomplete/invalid, `FOGLINE_AIRGAPPED` is set
+    /// and the tracker isn't on the local network, or TLS client init fails.
     pub fn from_env() -> Result<Option<Self>> {
         let Some(backend) = TicketBackend::from_env()? else {
             return Ok(None);
         };
+        backend.check_egress(is_airgapped())?;
         let transport = ReqwestTransport::new().context("failed to initialize HTTP transport")?;
         Ok(Some(Self { backend, transport }))
     }
@@ -1182,5 +1200,23 @@ mod tests {
         let lin_dbg = format!("{lin:?}");
         assert!(!lin_dbg.contains("lin_api_secret_token"));
         assert!(lin_dbg.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn airgapped_mode_refuses_trackers_outside_the_local_network() {
+        let jira = |url: &str| {
+            let auth = JiraAuth::Bearer { token: "jira-secret-token".to_string() };
+            TicketBackend::Jira(JiraConfig::new(url, auth, None).expect("jira config"))
+        };
+        let linear = TicketBackend::Linear(LinearConfig::new("lin-secret-key").expect("linear"));
+        for public in [jira("https://acme.atlassian.net"), linear] {
+            public.check_egress(false).expect("allowed when not air-gapped");
+            let err = format!("{:#}", public.check_egress(true).expect_err("must refuse"));
+            assert!(err.contains("air-gapped mode"), "{err}");
+            assert!(!err.contains("secret"), "leaked a credential: {err}");
+        }
+        for local in ["https://jira.corp.internal", "https://10.0.0.8:8443/jira"] {
+            jira(local).check_egress(true).expect("local tracker is allowed");
+        }
     }
 }

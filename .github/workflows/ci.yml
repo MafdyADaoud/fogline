@@ -64,6 +64,74 @@ jobs:
       - run: wasm-bindgen --target nodejs --out-dir target/wasm-pkg target/wasm32-unknown-unknown/release/fogline_wasm.wasm
       - run: node crates/fogline-wasm/scripts/verify-wasm-parity.mjs target/wasm-pkg/fogline_wasm.js
 
+  apps:
+    name: VS Code and Backstage plugins
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Install wasm-bindgen CLI matching Cargo.lock
+        run: |
+          version=$(cargo metadata --locked --format-version 1 | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version')
+          curl -sSfL "https://github.com/rustwasm/wasm-bindgen/releases/download/${version}/wasm-bindgen-${version}-x86_64-unknown-linux-musl.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/wasm-bindgen-${version}-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
+      # The WASM parity test skips itself when the package is missing, so build it first.
+      - name: VS Code extension
+        working-directory: apps/vscode
+        run: |
+          npm ci
+          npm run build:wasm
+          test -f wasm-pkg/fogline_wasm.js
+          npm test
+      - name: Backstage plugin
+        working-directory: apps/backstage
+        run: |
+          npm ci
+          npm run compile
+          npm test
+
+  jetbrains:
+    name: JetBrains plugin
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: 8.14.3
+      # Builds the plugin zip too, so plugin.xml and the IDE API calls are checked, not only the
+      # pure Kotlin scoring tests.
+      - run: gradle test buildPlugin --console=plain
+        working-directory: apps/jetbrains
+
+  helm:
+    name: Helm chart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Lint and render with default and air-gapped values
+        working-directory: deploy/helm/fogline
+        run: |
+          for values in values.yaml values-airgapped.yaml; do
+            args=(-f "$values" --set secrets.existingSecret=ci --set oauth.issuer=https://auth.example --set oauth.audience=fogline-mcp)
+            helm lint --strict . "${args[@]}"
+            helm template fogline . "${args[@]}" > "$RUNNER_TEMP/$values"
+          done
+          # Air-gapped installs must not be able to reach the internet.
+          if grep -v '^ *#' "$RUNNER_TEMP/values-airgapped.yaml" | grep -F '0.0.0.0/0'; then
+            echo "::error::the air-gapped chart allows public egress"
+            exit 1
+          fi
+
   package:
     name: Crates package (publish dry run)
     runs-on: ubuntu-latest

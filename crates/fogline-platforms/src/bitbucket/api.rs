@@ -148,7 +148,8 @@ async fn fetch_dc_changed_files<T: HttpTransport>(
     let initial = format!("{base}/pull-requests/{}/changes?limit=100", pr.number);
     let entries: Vec<BbDcChange> = fetch_dc_paginated(transport, ctx, &initial).await?;
 
-    let diff_url = format!("{base}/pull-requests/{}/diff", pr.number);
+    // `/diff` answers structured JSON; `.diff` is the endpoint that answers a raw unified diff.
+    let diff_url = format!("{base}/pull-requests/{}.diff", pr.number);
     let diff_resp =
         send_raw_req(transport, ctx, HttpMethod::Get, &diff_url, None, "text/plain").await?;
     let patches = if (200..300).contains(&diff_resp.status) {
@@ -322,7 +323,12 @@ pub(crate) async fn create_commit_status<T: HttpTransport>(
         url: target_url,
     })?;
     let resp = send_json_req(transport, ctx, HttpMethod::Post, &url, Some(payload)).await?;
-    let created: BbBuildStatusResp = parse_json(&resp)?;
+    // Data Center acknowledges a build status without echoing it back.
+    let created = if resp.body.trim().is_empty() {
+        BbBuildStatusResp { key: None, state: state.to_string(), url: Some(target_url.to_string()) }
+    } else {
+        parse_json(&resp)?
+    };
     Ok(created.into_domain(&key, check.details_url.as_deref(), check.conclusion))
 }
 
@@ -508,6 +514,12 @@ fn build_status_key(name: &str) -> String {
     }
 }
 
+/// Path from a `---`/`+++` line. Cloud uses Git's `a/` and `b/`, Data Center `src://` and
+/// `dst://`; `/dev/null` (an added or deleted file) gives `None`.
+fn strip_diff_prefix<'a>(path: &'a str, prefixes: [&str; 2]) -> Option<&'a str> {
+    prefixes.iter().find_map(|prefix| path.strip_prefix(prefix)).map(str::trim)
+}
+
 /// Split a multi-file unified diff into a map of repository-relative paths to hunk-only patches.
 pub(crate) fn parse_unified_diff_by_file(diff: &str) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
@@ -538,10 +550,10 @@ pub(crate) fn parse_unified_diff_by_file(diff: &str) -> BTreeMap<String, String>
             if line.starts_with("@@") {
                 break;
             }
-            if let Some(rest) = line.strip_prefix("--- a/") {
-                old_path = Some(rest.trim());
-            } else if let Some(rest) = line.strip_prefix("+++ b/") {
-                new_path = Some(rest.trim());
+            if let Some(rest) = line.strip_prefix("--- ") {
+                old_path = strip_diff_prefix(rest, ["a/", "src://"]);
+            } else if let Some(rest) = line.strip_prefix("+++ ") {
+                new_path = strip_diff_prefix(rest, ["b/", "dst://"]);
             }
         }
         if new_path.is_none()

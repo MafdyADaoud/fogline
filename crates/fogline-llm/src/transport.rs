@@ -62,7 +62,7 @@ impl ReqwestTransport {
     /// Returns [`LlmError::Transport`] if HTTP client initialization fails.
     pub fn new() -> Result<Self, LlmError> {
         let client = reqwest::Client::builder()
-            .user_agent("fogline-llm/0.1.0")
+            .user_agent(concat!("fogline-llm/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_mins(10))
             .build()
             .map_err(|e| LlmError::Transport(e.to_string()))?;

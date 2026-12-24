@@ -271,7 +271,7 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME does not match fogline version $version"
             exit 1
           fi
-      - name: Publish fogline-core, -git, -parse, -store and fogline
+      - name: Publish every crate to crates.io
         run: cargo publish --workspace --locked
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}

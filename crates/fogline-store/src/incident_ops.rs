@@ -11,7 +11,7 @@ use sqlx::Row;
 use crate::error::StoreError;
 use crate::sqlite::SqliteStore;
 
-/// Aggregate-only module statistics enriched with recent `incident_fix` counts.
+/// Aggregate-only module statistics enriched with recent incident counts.
 ///
 /// By construction this struct holds **no** member IDs, names, emails, or individual scores.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -34,13 +34,91 @@ pub struct ModuleIncidentStats {
     pub ai_share: f64,
     /// Number of members with comprehension score `>= expert_threshold`.
     pub experts: u32,
-    /// Number of `incident_fix` signals recorded for this module at or after `since_secs`.
-    pub incident_fix_count_window: u32,
-    /// Most recent `incident_fix` signal timestamp in Unix seconds within the window, if any.
+    /// Number of incidents matched to this module at or after `since_secs`, whether or not
+    /// anyone was credited with fixing them.
+    pub incident_count_window: u32,
+    /// Most recent incident timestamp in Unix seconds within the window, if any.
     pub last_incident_at: Option<i64>,
 }
 
+/// One incident matched to one or more modules, without titles, descriptions, or people.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncidentMatch {
+    /// Provider-scoped incident reference (for example `pagerduty:PINC123`).
+    pub incident_ref: String,
+    /// When the incident last changed status, in Unix seconds.
+    pub occurred_at: i64,
+    /// Modules the incident maps to. Empty when it no longer maps to any.
+    pub module_ids: Vec<String>,
+}
+
 impl SqliteStore {
+    /// Record which modules of `repo_id` each incident maps to, replacing that incident's earlier
+    /// mapping, so a corrected `--service-map` doesn't leave stale rows behind.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a write fails; nothing is stored in that case.
+    pub async fn replace_module_incidents(
+        &self,
+        repo_id: &str,
+        incidents: &[IncidentMatch],
+    ) -> Result<(), StoreError> {
+        let mut tx = self.pool().begin().await?;
+        for incident in incidents {
+            sqlx::query(
+                "DELETE FROM module_incidents
+                 WHERE incident_ref = ?
+                   AND module_id IN (SELECT id FROM modules WHERE repo_id = ?)",
+            )
+            .bind(&incident.incident_ref)
+            .bind(repo_id)
+            .execute(&mut *tx)
+            .await?;
+            for module_id in &incident.module_ids {
+                sqlx::query(
+                    "INSERT INTO module_incidents (module_id, incident_ref, occurred_at)
+                     VALUES (?, ?, ?)
+                     ON CONFLICT(module_id, incident_ref)
+                     DO UPDATE SET occurred_at = excluded.occurred_at",
+                )
+                .bind(module_id)
+                .bind(&incident.incident_ref)
+                .bind(incident.occurred_at)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// List `(module_id, incident_ref)` pairs for `repo_id` at or after `since_secs`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn list_module_incident_refs(
+        &self,
+        repo_id: &str,
+        since_secs: i64,
+    ) -> Result<Vec<(String, String)>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT mi.module_id, mi.incident_ref
+             FROM module_incidents mi
+             INNER JOIN modules mo ON mo.id = mi.module_id
+             WHERE mo.repo_id = ? AND mi.occurred_at >= ?
+             ORDER BY mi.module_id, mi.incident_ref",
+        )
+        .bind(repo_id)
+        .bind(since_secs)
+        .fetch_all(self.pool())
+        .await?;
+        rows.into_iter()
+            .map(|row| Ok((row.try_get("module_id")?, row.try_get("incident_ref")?)))
+            .collect()
+    }
+
     /// Update a module's stored `criticality` (`0.0..=1.0`) and `criticality_inputs_json`.
     ///
     /// # Errors
@@ -78,11 +156,11 @@ impl SqliteStore {
         Ok(())
     }
 
-    /// List aggregate-only module incident statistics for `repo_id` over signals occurring at or
-    /// after `since_secs`.
+    /// List aggregate-only module incident statistics for `repo_id` over incidents occurring
+    /// at or after `since_secs`.
     ///
-    /// Expert counts and `incident_fix` counts are queried separately to avoid join multiplication
-    /// across `comprehension_scores` and `signals`.
+    /// Expert counts and incident counts are queried separately to avoid join multiplication
+    /// across `comprehension_scores` and `module_incidents`.
     ///
     /// # Errors
     ///
@@ -112,13 +190,13 @@ impl SqliteStore {
         .await?;
 
         let incident_rows = sqlx::query(
-            "SELECT s.module_id,
+            "SELECT mi.module_id,
                     COUNT(*) AS incident_count,
-                    MAX(s.occurred_at) AS last_incident_at
-             FROM signals s
-             INNER JOIN modules mo ON mo.id = s.module_id
-             WHERE mo.repo_id = ? AND s.kind = 'incident_fix' AND s.occurred_at >= ?
-             GROUP BY s.module_id",
+                    MAX(mi.occurred_at) AS last_incident_at
+             FROM module_incidents mi
+             INNER JOIN modules mo ON mo.id = mi.module_id
+             WHERE mo.repo_id = ? AND mi.occurred_at >= ?
+             GROUP BY mi.module_id",
         )
         .bind(repo_id)
         .bind(since_secs)
@@ -130,7 +208,7 @@ impl SqliteStore {
             let module_id: String = row.try_get("module_id")?;
             let count_raw: i64 = row.try_get("incident_count")?;
             let count = u32::try_from(count_raw).map_err(|_| StoreError::InvalidValue {
-                field: "incident_fix_count_window",
+                field: "incident_count_window",
                 value: count_raw.to_string(),
             })?;
             let last_at: Option<i64> = row.try_get("last_incident_at")?;
@@ -142,7 +220,7 @@ impl SqliteStore {
             let module_id: String = row.try_get("id")?;
             let line_raw: i64 = row.try_get("line_count")?;
             let experts_raw: i64 = row.try_get("experts")?;
-            let (incident_fix_count_window, last_incident_at) =
+            let (incident_count_window, last_incident_at) =
                 incidents_by_module.get(&module_id).copied().unwrap_or((0, None));
             stats.push(ModuleIncidentStats {
                 module_id,
@@ -160,7 +238,7 @@ impl SqliteStore {
                     field: "experts",
                     value: experts_raw.to_string(),
                 })?,
-                incident_fix_count_window,
+                incident_count_window,
                 last_incident_at,
             });
         }
@@ -191,12 +269,18 @@ impl SqliteStore {
 
 #[cfg(test)]
 mod tests {
-    use fogline_core::SignalKind;
-
     use crate::{
-        CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord, MemberRole,
-        ModuleRecord, RepoRecord, SignalRecord, SqliteStore,
+        CommitRecord, ComprehensionScoreRecord, IncidentMatch, MemberConsent, MemberRecord,
+        MemberRole, ModuleRecord, RepoRecord, SqliteStore,
     };
+
+    fn incident(id: &str, occurred_at: i64, module_ids: &[&str]) -> IncidentMatch {
+        IncidentMatch {
+            incident_ref: format!("pagerduty:{id}"),
+            occurred_at,
+            module_ids: module_ids.iter().map(ToString::to_string).collect(),
+        }
+    }
 
     async fn seed_repo(store: &SqliteStore) {
         store
@@ -321,27 +405,18 @@ mod tests {
             .await
             .expect("bob score");
 
-        // 2 incident_fix signals in window + 1 older outside window + 1 non-incident signal.
-        for (id, kind, at) in [
-            ("sig:inc:old", SignalKind::IncidentFix, 1_699_000_000),
-            ("sig:inc:1", SignalKind::IncidentFix, 1_700_001_000),
-            ("sig:inc:2", SignalKind::IncidentFix, 1_700_005_000),
-            ("sig:human:1", SignalKind::AuthoredHuman, 1_700_006_000),
-        ] {
-            store
-                .record_signal(&SignalRecord {
-                    id: id.into(),
-                    member_id: "member:alice".into(),
-                    module_id: "mod:auth".into(),
-                    kind,
-                    quality: Some(1.0),
-                    occurred_at: at,
-                    source_ref: format!("ref:{id}"),
-                    evidence_json: "{}".into(),
-                })
-                .await
-                .expect("record signal");
-        }
+        // 2 incidents in the window + 1 older one outside it. Nobody is credited for any of them.
+        store
+            .replace_module_incidents(
+                "repo:demo",
+                &[
+                    incident("old", 1_699_000_000, &["mod:auth"]),
+                    incident("1", 1_700_001_000, &["mod:auth"]),
+                    incident("2", 1_700_005_000, &["mod:auth"]),
+                ],
+            )
+            .await
+            .expect("record incidents");
 
         let stats = store
             .list_module_incident_stats("repo:demo", 1_700_000_000, 0.6)
@@ -352,14 +427,14 @@ mod tests {
         let auth = &stats[0];
         assert_eq!(auth.root_path, "src/auth");
         assert_eq!(auth.experts, 1);
-        assert_eq!(auth.incident_fix_count_window, 2);
+        assert_eq!(auth.incident_count_window, 2);
         assert_eq!(auth.last_incident_at, Some(1_700_005_000));
         assert!((auth.ai_share - 0.6).abs() < 1e-9);
 
         let billing = &stats[1];
         assert_eq!(billing.root_path, "src/billing");
         assert_eq!(billing.experts, 0);
-        assert_eq!(billing.incident_fix_count_window, 0);
+        assert_eq!(billing.incident_count_window, 0);
         assert_eq!(billing.last_incident_at, None);
 
         let json = serde_json::to_string(&stats).expect("serialize");
@@ -376,5 +451,38 @@ mod tests {
         ] {
             assert!(!json.contains(forbidden), "leaked `{forbidden}` in {json}");
         }
+    }
+
+    #[tokio::test]
+    async fn replacing_an_incident_moves_it_and_stays_inside_the_repo() {
+        let store = SqliteStore::open_in_memory().await.expect("open");
+        seed_repo(&store).await;
+        let first = [incident("1", 1_700_001_000, &["mod:auth"])];
+        store.replace_module_incidents("repo:demo", &first).await.expect("first");
+        store.replace_module_incidents("repo:demo", &first).await.expect("same again");
+        assert_eq!(
+            store.list_module_incident_refs("repo:demo", 0).await.expect("list"),
+            vec![("mod:auth".to_string(), "pagerduty:1".to_string())]
+        );
+
+        // Another repository syncing the same incident must not touch this repository's rows.
+        store
+            .replace_module_incidents("repo:other", &[incident("1", 1_700_001_000, &[])])
+            .await
+            .expect("other repo");
+        assert_eq!(store.list_module_incident_refs("repo:demo", 0).await.expect("list").len(), 1);
+
+        // A corrected mapping moves the incident instead of counting it twice.
+        store
+            .replace_module_incidents(
+                "repo:demo",
+                &[incident("1", 1_700_002_000, &["mod:billing"])],
+            )
+            .await
+            .expect("move");
+        assert_eq!(
+            store.list_module_incident_refs("repo:demo", 1_700_001_500).await.expect("list"),
+            vec![("mod:billing".to_string(), "pagerduty:1".to_string())]
+        );
     }
 }

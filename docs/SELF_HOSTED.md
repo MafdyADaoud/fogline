@@ -36,7 +36,7 @@ The Helm chart (`deploy/helm/fogline/`) deploys:
 
 ### Connected cluster
 
-Use the published image or build from source:
+Fogline does not publish a container image yet, so build it from source and push it to your registry:
 
 ```bash
 docker build -f deploy/docker/Dockerfile -t fogline:0.1.0 .
@@ -49,7 +49,7 @@ docker push <your-registry>/fogline:0.1.0
 On a connected workstation:
 
 ```bash
-# Build or pull images and save them as tarballs.
+# Build the Fogline image, pull Ollama, and save both as tarballs.
 docker build -f deploy/docker/Dockerfile -t fogline:0.1.0 .
 docker pull ollama/ollama:0.5.7
 
@@ -213,7 +213,9 @@ No API key is required for local Ollama or OpenAI-compatible vLLM servers when `
 Fogline enforces air-gapped isolation at **two layers**:
 
 1. **Application layer (`FOGLINE_AIRGAPPED=1`)**:
-   `fogline` validates every LLM endpoint before making any network connection or reading a cloud API key. Only loopback (`localhost`, `127.0.0.0/8`, `::1`), RFC 1918 private IPs (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), IPv6 ULA (`fc00::/7`), `.local`/`.internal`/`.cluster.local`/`.svc` domains, and single-label cluster service names (such as `ollama` or `vllm`) are allowed. Public hosts (`api.anthropic.com`, `api.openai.com`, `generativelanguage.googleapis.com`), link-local metadata (`169.254.169.254`), and URL userinfo/encoding tricks are refused immediately.
+   `fogline` validates LLM, PagerDuty/Opsgenie, Jira/Linear and OpenTelemetry endpoints before making any network connection, and refuses to send chat digests at all. Only loopback (`localhost`, `127.0.0.0/8`, `::1`), RFC 1918 private IPs (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), IPv6 ULA (`fc00::/7`), `.local`/`.internal`/`.cluster.local`/`.svc` domains, and single-label cluster service names (such as `ollama` or `vllm`) are allowed. Public hosts (`api.anthropic.com`, `api.openai.com`, `generativelanguage.googleapis.com`), link-local metadata (`169.254.169.254`), and URL userinfo/encoding tricks are refused immediately.
+
+   The one host this layer doesn't check is the code host you point `fogline brief` and `fogline gate` at, because a self-managed GitHub usually has a regular company domain. The `NetworkPolicy` below still blocks it unless you allow it.
 
    Verify inside the pod:
 

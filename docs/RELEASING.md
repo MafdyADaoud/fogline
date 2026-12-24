@@ -7,7 +7,7 @@ Pushing a `vX.Y.Z` tag runs [`.github/workflows/release.yml`](../.github/workflo
 3. **Sign:** `SHA256SUMS.txt`, keyless Cosign signatures and a GitHub build attestation for every file.
 4. **Install test:** on Ubuntu 22.04, Arm64 Linux, macOS and Windows, using only the release files: check the checksum, unpack, `scan` and `map` this repository's full history. Fails if install to report takes 2 minutes or more (the P1-09 target).
 5. **Publish GitHub Release** (tags only). Tags starting `v0.` or containing `-` are marked as pre-releases.
-6. **Publish to crates.io** (tags only): waits for approval in the `crates-io` environment, checks that the tag matches the crate version, then publishes `fogline-core`, `fogline-git`, `fogline-parse`, `fogline-store` and `fogline` (the CLI) in dependency order.
+6. **Publish to crates.io** (tags only): waits for approval in the `crates-io` environment, checks that the tag matches the crate version, then publishes `fogline-core`, `fogline-git`, `fogline-parse`, `fogline-llm`, `fogline-platforms`, `fogline-store`, `fogline-mcp` and `fogline` (the CLI) in dependency order. A crate's first publish needs a token with `publish-new`.
 7. **Check `cargo install fogline`** (tags only, after publishing): installs the new version from crates.io on a clean Ubuntu runner, retrying while the index catches up, then runs `scan` and `map`.
 
 ## One-time setup (maintainer)
@@ -22,8 +22,8 @@ Pushing a `vX.Y.Z` tag runs [`.github/workflows/release.yml`](../.github/workflo
 
 ## Each release
 
-1. Merge the release PR: version bump in `Cargo.toml` and a dated `CHANGELOG.md` section.
+1. Merge the release PR: version bump in `Cargo.toml`, `deploy/helm/fogline/Chart.yaml` and the plugins in `apps/`, and a dated `CHANGELOG.md` section.
 2. Optional dry run: **Actions → Release → Run workflow** on `main`. It builds, signs, attests and install-tests `dev-<sha>` files and publishes nothing.
-3. Tag and push: `git tag -s v0.1.0 -m "Fogline v0.1.0" && git push origin v0.1.0`.
+3. Tag and push: `git tag -s vX.Y.Z -m "Fogline vX.Y.Z" && git push origin vX.Y.Z`.
 4. Approve the `Publish to crates.io` job when it asks.
 5. Check the release page, then install from it on a clean machine (`docs/assets/quickstart.tape` records the README GIF).

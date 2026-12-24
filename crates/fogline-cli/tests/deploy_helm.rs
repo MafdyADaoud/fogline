@@ -163,7 +163,9 @@ fn helm_chart_files_parse_and_preserve_privacy_and_hardening() {
     let chart = read_yaml(&chart_dir.join("Chart.yaml"));
     assert_eq!(chart["apiVersion"].as_str(), Some("v2"));
     assert_eq!(chart["name"].as_str(), Some("fogline"));
-    assert_eq!(chart["appVersion"].as_str(), Some("0.1.0"));
+    // The chart deploys the image tagged with this release, so both versions move together.
+    assert_eq!(chart["version"].as_str(), Some(env!("CARGO_PKG_VERSION")));
+    assert_eq!(chart["appVersion"].as_str(), Some(env!("CARGO_PKG_VERSION")));
 
     let values = read_yaml(&chart_dir.join("values.yaml"));
     assert_eq!(values["policy"]["visibility"]["individual"].as_str(), Some("private"));

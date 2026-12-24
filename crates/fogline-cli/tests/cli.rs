@@ -1915,6 +1915,74 @@ fn incident_webhook_verify_and_airgap_sync() {
     assert!(airgap_stderr.contains("air-gapped"), "stderr: {airgap_stderr}");
 }
 
+#[test]
+fn digest_is_refused_in_airgapped_mode_without_printing_the_webhook() {
+    let repo = materialize_fixture("single-expert-critical");
+    let digest = |extra: &[&str]| {
+        Command::new(fogline_bin())
+            .arg("digest")
+            .arg(&repo.path)
+            .args(["--force", "--channel", "slack"])
+            .args(extra)
+            .env("FOGLINE_AIRGAPPED", "1")
+            .env("FOGLINE_SLACK_WEBHOOK_URL", "https://hooks.slack.com/services/T/B/hook-secret")
+            .output()
+            .expect("run digest")
+    };
+    let refused = digest(&[]);
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("air-gapped mode"), "stderr: {stderr}");
+    assert!(!stderr.contains("hook-secret"), "leaked webhook: {stderr}");
+    assert!(digest(&["--dry-run"]).status.success(), "previews stay available");
+}
+
+#[test]
+fn rescan_keeps_the_incident_rate_and_listed_flag_from_the_last_sync() {
+    let repo = materialize_fixture("single-expert-critical");
+    let db_dir = TempDir::new("rescan-incidents");
+    let db_path = db_dir.path.join("fogline.db");
+    let scan = || {
+        let out = Command::new(fogline_bin())
+            .arg("scan")
+            .arg(&repo.path)
+            .args(["--months", "0", "--db"])
+            .arg(&db_path)
+            .output()
+            .expect("run fogline scan");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    let root = repo.path.canonicalize().expect("canon").to_string_lossy().into_owned();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+    let inputs = |edit: Option<f64>| -> Vec<serde_json::Value> {
+        rt.block_on(async {
+            let store = SqliteStore::open_path(&db_path).await.expect("open db");
+            let repo_id = store.get_repo_by_root_path(&root).await.expect("repo").expect("repo").id;
+            let modules = store.list_repo_modules(&repo_id).await.expect("modules");
+            let mut out = Vec::new();
+            for m in modules {
+                let mut doc: serde_json::Value =
+                    serde_json::from_str(&m.criticality_inputs_json).expect("inputs");
+                if let Some(rate) = edit {
+                    doc["incidents"] = rate.into();
+                    store
+                        .update_module_criticality(&m.id, m.criticality, &doc.to_string())
+                        .await
+                        .expect("update");
+                }
+                out.push(doc);
+            }
+            out
+        })
+    };
+
+    scan();
+    let synced = inputs(Some(0.75));
+    assert!(synced.iter().any(|d| d["listed_critical"] == true), "{synced:?}");
+    scan();
+    assert_eq!(inputs(None), synced);
+}
+
 async fn seed_incident_brief_fixture(
     db_path: &Path,
     canonical_str: String,
@@ -1984,18 +2052,16 @@ async fn seed_incident_brief_fixture(
             .expect("score");
     }
     store
-        .record_signal(&fogline_store::SignalRecord {
-            id: "sig:inc:cli:1".into(),
-            member_id: "member:alice".into(),
-            module_id: "mod:auth".into(),
-            kind: SignalKind::IncidentFix,
-            quality: Some(1.0),
-            occurred_at: now_secs - 3_600,
-            source_ref: "incident:pagerduty:PINC-1:src/auth".into(),
-            evidence_json: r#"{"provider":"pagerduty","incident_id":"PINC-1"}"#.into(),
-        })
+        .replace_module_incidents(
+            "repo:inc-cli",
+            &[fogline_store::IncidentMatch {
+                incident_ref: "pagerduty:PINC-1".into(),
+                occurred_at: now_secs - 3_600,
+                module_ids: vec!["mod:auth".into()],
+            }],
+        )
         .await
-        .expect("signal");
+        .expect("incident");
     store
         .record_knowledge(
             &NewKnowledgeEntry {
@@ -2051,6 +2117,7 @@ fn incident_brief_hides_individual_and_private_data() {
         assert!(out.status.success(), "{fmt} stderr: {}", String::from_utf8_lossy(&out.stderr));
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(stdout.contains("src/auth"), "{fmt} missing module: {stdout}");
+        assert!(stdout.contains("1 incident(s) in last 30 day(s)"), "{fmt}: {stdout}");
         for forbidden in [
             "Alice Secret",
             "Bob Secret",

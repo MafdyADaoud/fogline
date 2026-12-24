@@ -77,7 +77,7 @@ impl ReqwestTransport {
     /// Returns [`PlatformError::Transport`] if TLS or client initialization fails.
     pub fn new() -> Result<Self, PlatformError> {
         let client = reqwest::Client::builder()
-            .user_agent("fogline-platforms/0.1.0")
+            .user_agent(concat!("fogline-platforms/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(|e| PlatformError::Transport(e.to_string()))?;

@@ -26,7 +26,7 @@ pub use compliance_ops::{
 pub use consent_ops::CONSENT_AUDIT_TARGET;
 pub use crypto::{OrgEncryptionKey, decrypt_at_rest, encrypt_at_rest};
 pub use error::StoreError;
-pub use incident_ops::ModuleIncidentStats;
+pub use incident_ops::{IncidentMatch, ModuleIncidentStats};
 pub use models::{
     AuditLogRecord, CommitRecord, ComprehensionScoreRecord, KnowledgeRecord, MemberConsent,
     MemberRecord, MemberRole, ModuleAggregateStats, ModuleChurnRecord, ModuleRecord,
