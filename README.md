@@ -331,7 +331,7 @@ Points come only from verified quality signals, with diminishing returns, so the
 
 1. **Private by default.** Individual data is visible to the individual only.
 2. **Consent is personal.** A team can allow wider visibility; it cannot force it on you.
-   Visibility is a ladder, and each step includes the one before: `private` (only you), `lead` (your team lead and org admins), `team` (your whole team, its leads and admins), `public` (everyone in the organisation). You're shown at the narrower of the team's level and your own: if the team allows `team` and you choose `lead`, only your lead and admins see you.
+   Visibility is a ladder, and each step includes the one before: `private` (only you), `lead` (your team lead and org admins), `team` (your whole team, its leads and admins), `public` (everyone in the organisation). You're shown at the narrower of the team's level and your own: if the team allows `team` and you choose `lead`, only your lead and admins see you. See or change your choice with `fogline consent --set lead`, and take it back with `--set private`.
 3. **Transparent.** Everyone can see the policy, who can see what about them, and its full history.
 4. **No source code stored by default.**
 5. **Never an HR tool by default.** No bulk export of individual scores without visibility rules and consent.

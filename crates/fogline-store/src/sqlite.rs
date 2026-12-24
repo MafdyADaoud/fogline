@@ -176,7 +176,9 @@ impl SqliteStore {
         }))
     }
 
-    /// Set a member's own visibility consent. Only the member themself should call this.
+    /// Overwrite a member's stored consent without an audit entry (seeding and tests).
+    ///
+    /// Member-facing code uses [`Self::change_own_visibility_consent`], which records the change.
     ///
     /// # Errors
     ///
