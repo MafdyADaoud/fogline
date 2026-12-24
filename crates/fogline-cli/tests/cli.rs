@@ -9,7 +9,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use fogline_core::{
     CriticalityInputs, MemberSignals, ModuleInput, Policy, Preset, Signal, SignalKind,
-    evaluate_repo,
+    VisibilityLevel, evaluate_repo,
 };
 use fogline_store::SqliteStore;
 
@@ -266,8 +266,8 @@ fn help_lists_only_commands_that_work() {
     assert!(out.status.success());
     let help = String::from_utf8_lossy(&out.stdout);
     for shown in [
-        "scan", "map", "profile", "brief", "check", "gate", "digest", "report", "policy", "mcp",
-        "hook", "incident", "otel", "demo",
+        "scan", "map", "profile", "consent", "brief", "check", "gate", "digest", "report",
+        "policy", "mcp", "hook", "incident", "otel", "demo",
     ] {
         assert!(help.contains(&format!("  {shown} ")), "`{shown}` missing from help: {help}");
     }
@@ -941,6 +941,102 @@ fn profile_shows_only_the_git_identitys_own_xp_level_and_modules() {
         let mode = fs::metadata(&out_path).expect("metadata").permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
     }
+}
+
+fn consent_cmd(repo: &Path, extra: &[&str]) -> std::process::Output {
+    Command::new(fogline_bin())
+        .arg("consent")
+        .arg(repo)
+        .args(extra)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .expect("run fogline consent")
+}
+
+/// Stored consent of (alice, bob), plus the audit entries for consent changes.
+fn stored_consent(
+    db: &Path,
+) -> (VisibilityLevel, VisibilityLevel, Vec<fogline_store::AuditLogRecord>) {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+    rt.block_on(async {
+        let store = SqliteStore::open_path(db).await.expect("open db");
+        let mut levels = Vec::new();
+        for id in ["member:alice@example.com", "member:bob.secret@example.com"] {
+            let member = store.get_member(id).await.expect("query").expect("member");
+            levels.push(member.consent.max_visibility);
+        }
+        let audit = store
+            .list_audit_logs(Some(fogline_store::CONSENT_AUDIT_TARGET))
+            .await
+            .expect("audit log");
+        (levels[0], levels[1], audit)
+    })
+}
+
+#[test]
+fn consent_changes_only_the_git_identitys_own_row_and_is_audited() {
+    let (repo, db) = seed_two_member_profile_repo();
+    let p = &repo.path;
+
+    // No git identity: refuse rather than guess.
+    let no_identity = consent_cmd(p, &["--set", "public"]);
+    assert!(!no_identity.status.success());
+    assert!(String::from_utf8_lossy(&no_identity.stderr).contains("user.email"));
+
+    // Showing consent changes nothing, and the default is private.
+    run_git(p, &["config", "user.email", "ALICE@example.com"]);
+    let shown = consent_cmd(p, &[]);
+    assert!(shown.status.success(), "{}", String::from_utf8_lossy(&shown.stderr));
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("only you"));
+    let (alice, bob, audit) = stored_consent(&db);
+    assert_eq!((alice, bob), (VisibilityLevel::Private, VisibilityLevel::Private));
+    assert_eq!(audit.len(), 0);
+
+    // Setting it twice writes one change; Bob's row and name never appear.
+    for _ in 0..2 {
+        let set = consent_cmd(p, &["--set", "lead"]);
+        assert!(set.status.success(), "{}", String::from_utf8_lossy(&set.stderr));
+        let text = String::from_utf8_lossy(&set.stdout).to_lowercase();
+        assert!(text.contains("saved") && !text.contains("bob"), "{text}");
+    }
+    let (alice, bob, audit) = stored_consent(&db);
+    assert_eq!((alice, bob), (VisibilityLevel::Lead, VisibilityLevel::Private));
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0].actor_id, "member:alice@example.com");
+    assert_eq!(audit[0].before_json.as_deref(), Some(r#"{"max_visibility":"private"}"#));
+    assert_eq!(audit[0].after_json.as_deref(), Some(r#"{"max_visibility":"lead"}"#));
+
+    // A re-scan keeps the choice, and it can be taken back.
+    let scan = Command::new(fogline_bin()).arg("scan").arg(p).output().expect("scan");
+    assert!(scan.status.success());
+    assert_eq!(stored_consent(&db).0, VisibilityLevel::Lead);
+    assert!(consent_cmd(p, &["--set", "private"]).status.success());
+    let (alice, _, audit) = stored_consent(&db);
+    assert_eq!((alice, audit.len()), (VisibilityLevel::Private, 2));
+}
+
+#[test]
+fn consent_cannot_name_another_member_or_create_a_database() {
+    let (repo, db) = seed_two_member_profile_repo();
+    run_git(&repo.path, &["config", "user.email", "alice@example.com"]);
+    let named = consent_cmd(&repo.path, &["--set", "team", "--member", "bob.secret@example.com"]);
+    assert!(!named.status.success());
+    // An email nobody committed with is an error, not a new member.
+    run_git(&repo.path, &["config", "user.email", "stranger@example.com"]);
+    let stranger = consent_cmd(&repo.path, &["--set", "team"]);
+    assert!(!stranger.status.success());
+    let (alice, bob, audit) = stored_consent(&db);
+    assert_eq!((alice, bob), (VisibilityLevel::Private, VisibilityLevel::Private));
+    assert_eq!(audit.len(), 0);
+
+    let empty = TempDir::new("consent-no-db");
+    run_git(&empty.path, &["init", "-q", "-b", "main"]);
+    run_git(&empty.path, &["config", "user.email", "alice@example.com"]);
+    let out = consent_cmd(&empty.path, &["--set", "lead"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("fogline scan"));
+    assert!(!empty.path.join(".fogline/fogline.db").exists());
 }
 
 #[test]

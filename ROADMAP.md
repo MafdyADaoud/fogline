@@ -17,7 +17,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
   - Static site, one headline, one demo image, email capture; deploys from `main`
 - [ ] **P0-03** Draft the launch essay "Your bus factor is lying to you"
   - Under 1,500 words, every claim linked to a source
-- [ ] **P0-04** HUMAN DECISION: product name ✅ Fogline, licence ✅ Apache-2.0, open-core boundary (dashboard private ✅, rest proposed in ADR 0001)
+- [x] **P0-04** HUMAN DECISION: product name ✅ Fogline, licence ✅ Apache-2.0, open-core boundary ✅ (ADR 0001)
   - Recorded in `docs/adr/0001-open-core.md`
 - [x] **P0-05** Build `fixtures/`: 4 small repos with known answers
   - Includes a repo with Git AI notes, one with AI `Co-authored-by` trailers, one with a single-expert critical module, one multi-language

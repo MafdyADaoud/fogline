@@ -1,6 +1,7 @@
 //! `fogline` — see who on your team understands which parts of your codebase.
 
 mod brief;
+mod consent;
 mod digest;
 mod gate;
 mod glob;
@@ -84,6 +85,8 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// See or change who may see your own scores. Only for your git identity.
+    Consent(consent::ConsentCliArgs),
     /// Generate and update a PR comprehension briefing comment.
     Brief {
         /// Repository root path.
@@ -324,6 +327,7 @@ fn main() -> ExitCode {
             link_only,
             ticket,
         })),
+        Command::Consent(args) => exit_from(consent::run_consent_command(&args)),
         Command::Digest(args) => exit_from(digest::run_digest_command(&args)),
         Command::Report(args) => exit_from(report::run_report_command(&args)),
         Command::Mcp(args) => exit_from(mcp_cmd::run_mcp_command(&args)),
