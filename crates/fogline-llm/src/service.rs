@@ -21,6 +21,10 @@ use crate::{
 /// at this worst case before sending it.
 const DEFAULT_MAX_OUTPUT_TOKENS: u32 = 16_000;
 
+/// Times a prompt is sent when the reply isn't valid JSON or breaks the schema. Small models
+/// sometimes drop a field or leave a trailing comma, and asking again usually works.
+const MAX_ATTEMPTS: u32 = 2;
+
 /// Entry point executing typed Fogline LLM features with policy model resolution, caching,
 /// budget guards, and JSON schema validation.
 #[derive(Debug)]
@@ -223,42 +227,51 @@ impl<P: LlmProvider, C: LlmCache> LlmService<P, C> {
 
         let est_input = estimate_tokens(&system_prompt) + estimate_tokens(&user_prompt);
         let fallback = self.resolve_fallback_model();
-        let selected_model = self.budget.check_or_fallback(
-            &primary_model,
-            Some(fallback.as_str()),
-            est_input,
-            u64::from(DEFAULT_MAX_OUTPUT_TOKENS),
-        )?;
+        let mut attempt = 1;
+        loop {
+            // Checked before every attempt, so a second one can't overspend the budget.
+            let selected_model = self.budget.check_or_fallback(
+                &primary_model,
+                Some(fallback.as_str()),
+                est_input,
+                u64::from(DEFAULT_MAX_OUTPUT_TOKENS),
+            )?;
 
-        let response = self
-            .provider
-            .complete(LlmCompletionRequest {
-                model: selected_model.clone(),
-                system_prompt,
-                user_prompt,
-                max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
-                temperature: 0.0,
-            })
-            .await?;
+            let response = self
+                .provider
+                .complete(LlmCompletionRequest {
+                    model: selected_model.clone(),
+                    system_prompt: system_prompt.clone(),
+                    user_prompt: user_prompt.clone(),
+                    max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
+                    temperature: 0.0,
+                })
+                .await?;
 
-        let clean = strip_json_code_fence(&response.text);
-        let parsed: O =
-            serde_json::from_str(clean).map_err(|e| LlmError::InvalidJson(e.to_string()))?;
-        let validation = validate(&parsed);
-        let in_tok = if response.input_tokens == 0 { est_input } else { response.input_tokens };
-        let out_tok = if response.output_tokens == 0 {
-            estimate_tokens(clean)
-        } else {
-            response.output_tokens
-        };
-        // The call was paid for whether or not its output is valid, so record usage first.
-        self.budget.record_usage(feature, &response.model, in_tok, out_tok, false);
-        validation?;
+            let clean = strip_json_code_fence(&response.text);
+            let in_tok = if response.input_tokens == 0 { est_input } else { response.input_tokens };
+            let out_tok = if response.output_tokens == 0 {
+                estimate_tokens(clean)
+            } else {
+                response.output_tokens
+            };
+            // The call was paid for whether or not its output is usable, so record usage first.
+            self.budget.record_usage(feature, &response.model, in_tok, out_tok, false);
 
-        if selected_model == primary_model {
-            self.cache.put(key, clean.to_string());
+            let checked = serde_json::from_str::<O>(clean)
+                .map_err(|e| LlmError::InvalidJson(e.to_string()))
+                .and_then(|parsed| validate(&parsed).map(|()| parsed));
+            match checked {
+                Ok(parsed) => {
+                    if selected_model == primary_model {
+                        self.cache.put(key, clean.to_string());
+                    }
+                    return Ok(parsed);
+                }
+                Err(_) if attempt < MAX_ATTEMPTS => attempt += 1,
+                Err(e) => return Err(e),
+            }
         }
-        Ok(parsed)
     }
 }
 
