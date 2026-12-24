@@ -1,6 +1,6 @@
 # ADR 0001: Open-core boundary and licence
 
-- **Status:** Proposed (awaiting the maintainer's decision)
+- **Status:** Partly accepted. The web dashboard living in a separate private repository was accepted by the maintainer on 2026-12-23 (#5), as was the Apache-2.0 licence earlier. The rest of point 3 (`fogline-api`, `fogline-worker`, `fogline-game`, the Postgres side of `fogline-store`) and the placement of billing and enterprise SSO are still proposed.
 - **Date:** 2026-12-15
 
 ## Context

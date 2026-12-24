@@ -74,7 +74,7 @@ fogline/
     PLAN.md  DECISIONS.md  adr/
 ```
 
-**Open-core boundary (HUMAN DECISION before P1-01):** the proposed default is Apache-2.0 for `core`, `git`, `parse`, `llm`, `platforms`, `cli`, `mcp`, `wasm` and the CI integrations. `api`, `worker`, `game`, the server side of `store` and `apps/web` are proprietary. This public repository holds only the Apache-2.0 crates; the proprietary ones will live in a separate private repository. See [ADR 0001](adr/0001-open-core.md).
+**Open-core boundary (HUMAN DECISION before P1-01):** the dashboard (`apps/web`) lives in a separate private repository (accepted 2026-12-23, #5). For the rest, the proposed default is Apache-2.0 for `core`, `git`, `parse`, `llm`, `platforms`, `cli`, `mcp`, `wasm` and the CI integrations. `api`, `worker`, `game`, the server side of `store` and `apps/web` are proprietary. This public repository holds only the Apache-2.0 crates; the proprietary ones will live in a separate private repository. See [ADR 0001](adr/0001-open-core.md).
 
 ## Data model
 
@@ -366,9 +366,9 @@ reward: { xp: 150, badge: null }
 Trust is the product: these rules are non-negotiable, and any change touching them is a HUMAN DECISION.
 
 1. **Private by default.** Individual scores, answers and XP are visible only to the member unless the resolved policy and the member's own consent both allow more.
-2. **Consent is personal.** A team policy can allow wider visibility; it cannot force it on a member who hasn't opted in. Org floors can only make privacy stricter.
+2. **Consent is personal.** A team policy can allow wider visibility; it cannot force it on a member who hasn't opted in. A member is shown at the narrower of the policy's level and their own consent, and team health counts only members who consented to `lead` or wider (#82). Org floors can only make privacy stricter.
 3. **Transparency.** Every member can see the effective policy for their team, who can see what about them, and the full audit history of policy changes.
-4. **No HR export by default.** There is no API endpoint that returns individual scores in bulk unless `visibility.individual` is `lead` or `public` and consent exists; the endpoint is rate-limited and audited.
+4. **No HR export by default.** There is no API endpoint that returns individual scores in bulk unless `visibility.individual` is `lead` or wider (`lead`, `team`, `public`). Every row must also respect that member's own consent, checked through `visible_scores()` and covered by a privacy test; the endpoint is rate-limited and audited (#82).
 5. **No source code stored by default.** Paths, line ranges and hashes only. CI-only mode sends nothing to Fogline's servers except aggregated, code-free metrics (and even that can be turned off).
 6. **Encryption.** TLS everywhere; per-org keys for answers and knowledge text; secrets only in environment variables or a secrets manager.
 7. **Least-privilege platform access.** GitHub App permissions limited to contents (read), pull requests (read and write for comments and checks), checks (write), metadata (read). Same principle on other platforms.

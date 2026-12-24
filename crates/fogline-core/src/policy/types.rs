@@ -103,8 +103,8 @@ pub struct LlmLayer {
 /// Individual score visibility level: a strict ladder where each level includes everyone
 /// the one before it does (`private < lead < team < public`).
 ///
-/// The policy level is a cap, never a grant: a member's scores go beyond `private` only when
-/// that member has consented to at least the policy's level.
+/// The policy level is a cap, never a grant: a member's scores are shown at the narrower of the
+/// policy's level and the level that member has consented to.
 #[derive(
     Debug,
     Clone,

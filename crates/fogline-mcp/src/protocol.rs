@@ -129,7 +129,7 @@ pub fn tools_list_result() -> Value {
             },
             {
                 "name": "team_health",
-                "description": "Return team-level aggregate comprehension health metrics (coverage trend, modules that lost experts, modules below min_experts, top comprehension debt). Zero individual names, emails, or scores. Leads and admins only.",
+                "description": "Return team-level aggregate comprehension health metrics (coverage trend, modules that lost experts, modules below min_experts, top comprehension debt). Counts include only members who consented to `lead` visibility or wider. Zero individual names, emails, or scores. Leads and admins only.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {

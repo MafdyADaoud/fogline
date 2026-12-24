@@ -195,14 +195,18 @@ async fn knowledge_visibility_intersection_matrix() {
 
                 let expected = if entry_vis == VisibilityLevel::Private
                     || policy_vis == VisibilityLevel::Private
-                    || consent < policy_vis
-                    || consent < entry_vis
+                    || consent == VisibilityLevel::Private
                 {
                     audience(VisibilityLevel::Private)
                 } else {
                     let entry_aud = audience(entry_vis);
                     let policy_aud = audience(policy_vis);
-                    entry_aud.intersection(&policy_aud).copied().collect()
+                    let consent_aud = audience(consent);
+                    entry_aud
+                        .intersection(&policy_aud)
+                        .copied()
+                        .filter(|who| consent_aud.contains(who))
+                        .collect()
                 };
 
                 assert_eq!(

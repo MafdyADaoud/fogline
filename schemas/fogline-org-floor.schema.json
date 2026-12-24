@@ -147,7 +147,7 @@
       ]
     },
     "VisibilityLevel": {
-      "description": "Individual score visibility level: a strict ladder where each level includes everyone\nthe one before it does (`private < lead < team < public`).\n\nThe policy level is a cap, never a grant: a member's scores go beyond `private` only when\nthat member has consented to at least the policy's level.",
+      "description": "Individual score visibility level: a strict ladder where each level includes everyone\nthe one before it does (`private < lead < team < public`).\n\nThe policy level is a cap, never a grant: a member's scores are shown at the narrower of the\npolicy's level and the level that member has consented to.",
       "oneOf": [
         {
           "description": "Visible only to the individual developer (non-negotiable default).",

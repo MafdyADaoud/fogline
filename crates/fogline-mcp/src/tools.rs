@@ -1324,6 +1324,7 @@ fn build_team_health_payload(
         "team": team,
         "period": format!("{period_days}d"),
         "period_days": period_days,
+        "counted_members": "Expert counts include only members who consented to `lead` visibility or wider, so real coverage may be higher.",
         "coverage_trend": {
             "current_coverage": current_cov.map(round4),
             "previous_coverage": previous_cov.map(round4),
