@@ -47,6 +47,7 @@ Fogline now covers pull requests, AI agents and self-hosting: briefings, private
 - `fogline`, `fogline-store`: the compliance report, weekly digest, incident brief and OpenTelemetry export also count only members who consented to `lead` visibility or wider, and say so. Coverage and comprehension debt in them follow from those counts, so expect lower coverage until members opt in. `fogline digest --db` names the database holding consent; without one, nobody is counted. `fogline scan` on your own machine still counts everyone (#82).
 - `fogline-git`, workspace: upgraded `gix` from `0.87.1` to `0.91.0` (unifying `gix-actor` at `v0.45.0` and replacing #109) and raised workspace MSRV from Rust `1.94` to `1.95`.
 - `fogline-mcp`: the MCP server now runs on `rmcp` 3.16 instead of hand-rolled JSON-RPC. It speaks every MCP revision up to `2026-07-28` (stateless requests with per-request `_meta`, no handshake); clients that `initialize` get `2025-11-25` or the older revision they ask for. Streamable HTTP keeps OAuth bearer JWTs, RFC 9728 metadata and the `401`/`403` challenges, adds `Host` validation, binds each session to the token subject that opened it, and serves resource templates on `resources/templates/list`. `DELETE /mcp` now answers `202` instead of `204`.
+- `fogline scan` points to `fogline check` when a repository has no verified experts yet.
 - CI now tests the VS Code, JetBrains and Backstage plugins and lints the Helm chart.
 
 ### Fixed

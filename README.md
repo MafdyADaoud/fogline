@@ -106,7 +106,7 @@ crates/fogline-parse             rust        0.24       0/2  0.21 / 0.60     97.
 * = critical module (criticality >= 0.50 or listed in critical_paths)
 Best score = the highest understanding score anyone has on the module, against the expert threshold.
 
-No verified experts yet. History can't prove understanding on its own; explain-backs arrive in Phase 2.
+No verified experts yet. History can't prove understanding on its own; run `fogline check` to show it.
 
 Next: run `fogline map . --months 0` to see this as a fog-of-war map.
 ```

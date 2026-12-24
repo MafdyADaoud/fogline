@@ -432,7 +432,7 @@ fn a_repo_with_no_experts_says_so_plainly() {
     assert!(
         stdout.contains(
             "No verified experts yet. History can't prove understanding on its own; \
-             explain-backs arrive in Phase 2."
+             run `fogline check` to show it."
         ),
         "stdout: {stdout}"
     );
