@@ -6,6 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use fogline_core::policy::LlmProvider as LlmProviderKind;
 use fogline_core::{Policy, Preset, VisibilityLevel};
+use fogline_flows::selfcheck::service::{CreateSelfCheckRequest, create_self_check_session};
+use fogline_flows::selfcheck::token::LinkSigningKey;
 use fogline_llm::{
     LlmCompletionRequest, LlmCompletionResponse, LlmProvider, LlmService, ProviderFuture,
 };
@@ -19,8 +21,6 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 
 use super::http::{SelfCheckServerState, serve_self_check};
-use super::service::{CreateSelfCheckRequest, create_self_check_session};
-use super::token::LinkSigningKey;
 
 struct FakeSelfCheckLlm {
     questions_json: String,
@@ -464,9 +464,13 @@ async fn ticket_context_is_framed_as_untrusted_in_self_check_prompt_and_not_pers
     let pending = store
         .load_pending_self_check(
             &issued.id,
-            &super::token::verify_one_time_token(&signing_key, &issued.token, 1_700_000_000)
-                .expect("verify")
-                .nonce_hash,
+            &fogline_flows::selfcheck::token::verify_one_time_token(
+                &signing_key,
+                &issued.token,
+                1_700_000_000,
+            )
+            .expect("verify")
+            .nonce_hash,
             1_700_000_000,
         )
         .await

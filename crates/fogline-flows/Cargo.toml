@@ -1,0 +1,36 @@
+[package]
+name = "fogline-flows"
+description = "Pull request briefings, merge gates and self-checks, shared by the fogline CLI and servers."
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+base64 = "0.23"
+fogline-core.workspace = true
+fogline-git.workspace = true
+fogline-llm.workspace = true
+fogline-parse.workspace = true
+fogline-platforms.workspace = true
+fogline-store.workspace = true
+hex = "0.4"
+hmac = "0.13"
+ring = "0.17"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+thiserror.workspace = true
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+
+[lints]
+workspace = true

@@ -8,6 +8,10 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 
 - `site/`: a static landing page with a waitlist form, deployed from `main` to GitHub Pages once `WAITLIST_FORM_ACTION` is set (#3).
 
+### Changed
+
+- New crate `fogline-flows` holds the pull request briefing, merge gate, gate simulation and self-check logic that lived inside the `fogline` command line, so a server can run the same code. Commands and their output are unchanged (#21).
+
 ## [0.2.0] - 2026-12-24
 
 Fogline now covers pull requests, AI agents and self-hosting: briefings, private self-checks and merge gates, an MCP server, agent hooks, editor and Backstage plugins, and adapters for GitLab, Azure DevOps and Bitbucket.

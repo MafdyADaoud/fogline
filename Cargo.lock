@@ -616,6 +616,7 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "fogline-core",
+ "fogline-flows",
  "fogline-git",
  "fogline-llm",
  "fogline-mcp",
@@ -624,7 +625,6 @@ dependencies = [
  "fogline-store",
  "hex",
  "hmac",
- "ring",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -642,6 +642,28 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "fogline-flows"
+version = "0.2.0"
+dependencies = [
+ "base64 0.23.1",
+ "fogline-core",
+ "fogline-git",
+ "fogline-llm",
+ "fogline-parse",
+ "fogline-platforms",
+ "fogline-store",
+ "hex",
+ "hmac",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "url",
 ]
 
 [[package]]

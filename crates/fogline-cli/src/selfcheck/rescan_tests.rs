@@ -8,9 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fogline_core::{Policy, Preset, VisibilityLevel};
+use fogline_flows::selfcheck::service::record_signals_and_recompute;
 use fogline_store::{MemberRole, ScoreScope, SqliteStore, ViewerContext};
 
-use super::service::record_signals_and_recompute;
 use crate::scan::{repo_id_for, run_scan_pipeline};
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
