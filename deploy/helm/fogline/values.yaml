@@ -7,7 +7,7 @@ replicaCount: 1
 image:
   # No image is published yet: build deploy/docker/Dockerfile, push it to your registry and set
   # this to <your-registry>/fogline (see docs/SELF_HOSTED.md).
-  repository: ghcr.io/mafdyadaoud/fogline
+  repository: ghcr.io/fogline-dev/fogline
   pullPolicy: IfNotPresent
   # Defaults to Chart appVersion when empty.
   tag: ""

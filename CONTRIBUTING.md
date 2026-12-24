@@ -5,20 +5,20 @@ Thanks for being here this early. Fogline is pre-alpha, so your ideas and code c
 ## Ways to help
 
 - ⭐ **Star the repo** and share it with a tech lead who worries about AI-written code.
-- 💬 **Join a [discussion](https://github.com/MafdyADaoud/fogline/discussions)** about the scoring model, privacy or gamification.
-- 🐛 **Report a bug** or 💡 **suggest a feature** with the [issue forms](https://github.com/MafdyADaoud/fogline/issues/new/choose).
+- 💬 **Join a [discussion](https://github.com/fogline-dev/fogline/discussions)** about the scoring model, privacy or gamification.
+- 🐛 **Report a bug** or 💡 **suggest a feature** with the [issue forms](https://github.com/fogline-dev/fogline/issues/new/choose).
 - 🌐 **Add a language** to `fogline-parse` (tree-sitter grammars).
 - 🧪 **Add a fixture repo** with known answers to `fixtures/`.
-- 🤝 **Become a [design partner](https://github.com/MafdyADaoud/fogline/issues/new?template=design_partner.yml)** if you run an engineering team.
+- 🤝 **Become a [design partner](https://github.com/fogline-dev/fogline/issues/new?template=design_partner.yml)** if you run an engineering team.
 
-Look for issues labelled [`good first issue`](https://github.com/MafdyADaoud/fogline/labels/good%20first%20issue) and [`help wanted`](https://github.com/MafdyADaoud/fogline/labels/help%20wanted).
+Look for issues labelled [`good first issue`](https://github.com/fogline-dev/fogline/labels/good%20first%20issue) and [`help wanted`](https://github.com/fogline-dev/fogline/labels/help%20wanted).
 
 ## Development setup
 
 You need a stable Rust toolchain ([rustup](https://rustup.rs)). Optionally install [`just`](https://github.com/casey/just) for shortcuts, or open the repo in the included dev container / GitHub Codespaces.
 
 ```bash
-git clone https://github.com/MafdyADaoud/fogline
+git clone https://github.com/fogline-dev/fogline
 cd fogline
 cargo test --workspace
 cargo run -p fogline -- demo

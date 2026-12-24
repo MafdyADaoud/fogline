@@ -4,12 +4,12 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
-  <a href="https://github.com/MafdyADaoud/fogline/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/MafdyADaoud/fogline/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/fogline-dev/fogline/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/fogline-dev/fogline/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Status: pre-alpha" src="https://img.shields.io/badge/status-pre--alpha-orange">
   <img alt="Rust 2024" src="https://img.shields.io/badge/rust-2024_edition-dea584?logo=rust">
   <img alt="MCP native" src="https://img.shields.io/badge/MCP-native-7c3aed">
   <a href="CONTRIBUTING.md"><img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg"></a>
-  <a href="https://github.com/MafdyADaoud/fogline/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/MafdyADaoud/fogline?style=social"></a>
+  <a href="https://github.com/fogline-dev/fogline/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/fogline-dev/fogline?style=social"></a>
 </p>
 
 <p align="center">
@@ -57,13 +57,13 @@ Install Fogline, then scan any git repository you have checked out.
   <img src="docs/assets/quickstart.gif" alt="Fogline 0.1.0 demo: fogline scan and fogline map" width="100%">
 </p>
 
-**1. Install.** Download the binary for your platform from the [v0.2.0 release](https://github.com/MafdyADaoud/fogline/releases/tag/v0.2.0) and check it:
+**1. Install.** Download the binary for your platform from the [v0.2.0 release](https://github.com/fogline-dev/fogline/releases/tag/v0.2.0) and check it:
 
 ```bash
 # Linux (static binary; on Arm use aarch64-unknown-linux-musl)
 target=x86_64-unknown-linux-musl
 # macOS: target=aarch64-apple-darwin (Apple silicon) or x86_64-apple-darwin (Intel)
-base=https://github.com/MafdyADaoud/fogline/releases/download/v0.2.0
+base=https://github.com/fogline-dev/fogline/releases/download/v0.2.0
 curl -fsSLO "$base/fogline-v0.2.0-$target.tar.gz"
 curl -fsSLO "$base/SHA256SUMS.txt"
 shasum -a 256 --check --ignore-missing SHA256SUMS.txt
@@ -128,6 +128,8 @@ cosign verify-blob SHA256SUMS.txt \
 
 gh attestation verify "fogline-v0.2.0-$target.tar.gz" --repo MafdyADaoud/fogline
 ```
+
+v0.1.0 and v0.2.0 were signed before the repository moved from `MafdyADaoud/fogline` to `fogline-dev/fogline`, so their signatures name the old address. From the next release on, use `fogline-dev/fogline` in both commands.
 
 </details>
 
@@ -418,7 +420,7 @@ fogline/
 
 Running a team of 5 to 200 engineers that ships a lot of AI-written code? Help shape Fogline and get early access, free.
 
-**[→ Apply as a design partner](https://github.com/MafdyADaoud/fogline/issues/new?template=design_partner.yml)**
+**[→ Apply as a design partner](https://github.com/fogline-dev/fogline/issues/new?template=design_partner.yml)**
 
 ## ❓ FAQ
 
@@ -459,17 +461,17 @@ The engine, CLI, MCP server and integrations in this repository are open source 
 
 ## 🛠️ Contributing
 
-Fogline is early, which makes it the best time to shape it. Start with [CONTRIBUTING.md](CONTRIBUTING.md), look for [`good first issue`](https://github.com/MafdyADaoud/fogline/labels/good%20first%20issue), or open a [discussion](https://github.com/MafdyADaoud/fogline/discussions). AI coding agents are welcome too: see [AGENTS.md](AGENTS.md).
+Fogline is early, which makes it the best time to shape it. Start with [CONTRIBUTING.md](CONTRIBUTING.md), look for [`good first issue`](https://github.com/fogline-dev/fogline/labels/good%20first%20issue), or open a [discussion](https://github.com/fogline-dev/fogline/discussions). AI coding agents are welcome too: see [AGENTS.md](AGENTS.md).
 
 ```bash
-git clone https://github.com/MafdyADaoud/fogline && cd fogline
+git clone https://github.com/fogline-dev/fogline && cd fogline
 cargo test --workspace     # or: just check
 ```
 
 ## ⭐ Star history
 
-<a href="https://star-history.com/#MafdyADaoud/fogline&Date">
-  <img src="https://api.star-history.com/svg?repos=MafdyADaoud/fogline&type=Date" alt="Star history chart" width="600">
+<a href="https://star-history.com/#fogline-dev/fogline&Date">
+  <img src="https://api.star-history.com/svg?repos=fogline-dev/fogline&type=Date" alt="Star history chart" width="600">
 </a>
 
 ## 📄 License

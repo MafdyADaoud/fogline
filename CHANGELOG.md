@@ -8,6 +8,10 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 
 - `site/`: a static landing page with a waitlist form, deployed from `main` to GitHub Pages once `WAITLIST_FORM_ACTION` is set (#3).
 
+### Changed
+
+- The repository moved to `fogline-dev/fogline`. Workflows that use the GitHub Action should change `MafdyADaoud/fogline/integrations/github-action` to `fogline-dev/fogline/integrations/github-action`. The signatures of v0.1.0 and v0.2.0 still name the old address; the README shows how to check them.
+
 ## [0.2.0] - 2026-12-24
 
 Fogline now covers pull requests, AI agents and self-hosting: briefings, private self-checks and merge gates, an MCP server, agent hooks, editor and Backstage plugins, and adapters for GitLab, Azure DevOps and Bitbucket.
@@ -102,6 +106,6 @@ First public pre-release: the local CLI (`fogline scan`, `fogline map`, `fogline
 
 - Change decay no longer counts a member's own later commits against their earlier evidence, so steady contributors aren't scored below one-commit authors (#75).
 
-[Unreleased]: https://github.com/MafdyADaoud/fogline/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/MafdyADaoud/fogline/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/MafdyADaoud/fogline/releases/tag/v0.1.0
+[Unreleased]: https://github.com/fogline-dev/fogline/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/fogline-dev/fogline/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/fogline-dev/fogline/releases/tag/v0.1.0

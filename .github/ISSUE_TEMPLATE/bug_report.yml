@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to report this. Please **do not** report security or privacy problems here; use a [private advisory](https://github.com/MafdyADaoud/fogline/security/advisories/new) instead.
+        Thanks for taking the time to report this. Please **do not** report security or privacy problems here; use a [private advisory](https://github.com/fogline-dev/fogline/security/advisories/new) instead.
   - type: textarea
     id: what-happened
     attributes:

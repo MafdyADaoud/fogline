@@ -9,8 +9,8 @@ edition = "2024"
 rust-version = "1.95"
 license = "Apache-2.0"
 authors = ["The Fogline Authors"]
-repository = "https://github.com/MafdyADaoud/fogline"
-homepage = "https://github.com/MafdyADaoud/fogline"
+repository = "https://github.com/fogline-dev/fogline"
+homepage = "https://github.com/fogline-dev/fogline"
 keywords = ["ai", "code-review", "mcp", "developer-tools", "knowledge"]
 categories = ["development-tools", "command-line-utilities"]
 

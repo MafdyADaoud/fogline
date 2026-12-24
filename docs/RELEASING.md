@@ -22,7 +22,7 @@ Pushing a `vX.Y.Z` tag runs [`.github/workflows/release.yml`](../.github/workflo
 
 ## Each release
 
-1. Merge the release PR: version bump in `Cargo.toml`, `deploy/helm/fogline/Chart.yaml` and the plugins in `apps/`, and a dated `CHANGELOG.md` section.
+1. Merge the release PR: version bump in `Cargo.toml`, `deploy/helm/fogline/Chart.yaml` and the plugins in `apps/`, and a dated `CHANGELOG.md` section. In the first release after v0.2.0, also change `MafdyADaoud/fogline` to `fogline-dev/fogline` in the README's "Check the signature" commands.
 2. Optional dry run: **Actions → Release → Run workflow** on `main`. It builds, signs, attests and install-tests `dev-<sha>` files and publishes nothing.
 3. Tag and push: `git tag -s vX.Y.Z -m "Fogline vX.Y.Z" && git push origin vX.Y.Z`.
 4. Approve the `Publish to crates.io` job when it asks.
