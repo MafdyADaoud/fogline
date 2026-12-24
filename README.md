@@ -236,7 +236,7 @@ A team's **Understanding Coverage** is the share of critical modules with at lea
 <details>
 <summary><b>🛡️ Security & compliance</b></summary>
 
-- CI-only mode: your code never leaves your CI runner.
+- CI-only mode: your code never leaves your CI runner, except for the diff sent to your own LLM provider if you turn on briefings. See the [GitHub Action](integrations/github-action/README.md).
 - No code stored by default (paths, line ranges and hashes only).
 - Full audit log of policy changes and gate bypasses.
 - See [SECURITY.md](SECURITY.md) and the [privacy promise](#-privacy-promise).

@@ -1,0 +1,36 @@
+name: Fogline
+
+# Fogline on its own repository (docs/PLAN.md, "Dogfooding gate"): a soft-block gate on
+# crates/fogline-core, as set in .fogline.yml. No briefings, because every one calls a paid API.
+# It runs the binary built from this checkout, so the Action is tested before each release.
+
+on:
+  pull_request:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: write
+  checks: write
+
+concurrency:
+  group: fogline-${{ github.event.pull_request.number || github.event.issue.number }}
+
+jobs:
+  gate:
+    name: Run the comprehension gate
+    # Comments only matter when they bypass a gate.
+    if: github.event_name == 'pull_request' || (github.event.issue.pull_request && contains(github.event.comment.body, '/fogline bypass'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked -p fogline
+      - uses: ./integrations/github-action
+        with:
+          binary: target/debug/fogline
+          bypass-roles: MafdyADaoud=lead

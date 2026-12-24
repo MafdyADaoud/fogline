@@ -1,0 +1,65 @@
+name: Fogline
+description: Pull request briefings and comprehension gates, run inside your own GitHub Actions runner.
+author: Fogline contributors
+branding:
+  icon: map
+  color: blue
+
+inputs:
+  github-token:
+    description: Token used to read and post comments and to publish the check run.
+    default: ${{ github.token }}
+  gate:
+    description: Evaluate the merge gates in `.fogline.yml` and publish a check run (`true` or `false`).
+    default: "true"
+  brief:
+    description: Post the briefing comment. `auto` does it when `llm-api-key` is set; or `true` / `false`.
+    default: auto
+  llm-api-key:
+    description: Your LLM provider key, passed to Fogline as `FOGLINE_LLM_KEY` (the default `llm.key_env`).
+    default: ""
+  llm-base-url:
+    description: LLM endpoint, for a local model or a provider that needs one.
+    default: ""
+  bypass-roles:
+    description: Who may bypass a gate, as comma-separated `login=role` pairs, such as `alice=lead,bob=lead`.
+    default: ""
+  db:
+    description: Fogline database on the runner. Defaults to a new, empty one for each run.
+    default: ""
+  path:
+    description: Path of the checked-out repository, relative to the workspace.
+    default: "."
+  dry-run:
+    description: Show the results in the job summary only, without a comment or a check run (`true` or `false`).
+    default: "false"
+  version:
+    description: Fogline release to install.
+    default: v0.2.0
+  binary:
+    description: Path to a `fogline` binary to use instead of installing a release.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install Fogline
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/install.sh"
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_BINARY: ${{ inputs.binary }}
+        GH_TOKEN: ${{ inputs.github-token }}
+    - name: Run Fogline on the pull request
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/run.sh"
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        INPUT_GATE: ${{ inputs.gate }}
+        INPUT_BRIEF: ${{ inputs.brief }}
+        INPUT_LLM_API_KEY: ${{ inputs.llm-api-key }}
+        INPUT_LLM_BASE_URL: ${{ inputs.llm-base-url }}
+        INPUT_BYPASS_ROLES: ${{ inputs.bypass-roles }}
+        INPUT_DB: ${{ inputs.db }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}

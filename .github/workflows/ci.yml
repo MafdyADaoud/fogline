@@ -166,3 +166,23 @@ jobs:
         run: |
           cargo install cargo-audit --locked
           cargo audit
+
+  action-install:
+    # integrations/github-action: download, verify and run a published release.
+    name: Action installs a release (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./integrations/github-action
+        with:
+          # A fixed release: the default one doesn't exist yet while a release is prepared.
+          version: v0.1.0
+          gate: "false"
+          brief: "false"
+      - run: fogline demo
