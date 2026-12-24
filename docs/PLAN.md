@@ -74,7 +74,7 @@ fogline/
     PLAN.md  DECISIONS.md  adr/
 ```
 
-**Open-core boundary (HUMAN DECISION before P1-01):** the dashboard (`apps/web`) lives in a separate private repository (accepted 2026-12-23, #5). For the rest, the proposed default is Apache-2.0 for `core`, `git`, `parse`, `llm`, `platforms`, `cli`, `mcp`, `wasm` and the CI integrations. `api`, `worker`, `game`, the server side of `store` and `apps/web` are proprietary. This public repository holds only the Apache-2.0 crates; the proprietary ones will live in a separate private repository. See [ADR 0001](adr/0001-open-core.md).
+**Open-core boundary (decided 2026-12-24, #5):** Apache-2.0 for `core`, `git`, `parse`, `llm`, `platforms`, `cli`, `mcp`, `wasm` and the CI integrations. `api`, `worker`, `game`, the server side of `store` and `apps/web` are proprietary. This public repository holds only the Apache-2.0 crates; the proprietary ones will live in a separate private repository. See [ADR 0001](adr/0001-open-core.md).
 
 ## Data model
 
@@ -387,7 +387,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
   - Static site, one headline, one demo image, email capture; deploys from `main`
 - [ ] **P0-03** Draft the launch essay "Your bus factor is lying to you"
   - Under 1,500 words, every claim linked to a source
-- [ ] **P0-04** HUMAN DECISION: product name, licence, open-core boundary
+- [x] **P0-04** HUMAN DECISION: product name, licence, open-core boundary
   - Recorded in `docs/adr/0001-open-core.md`
 - [ ] **P0-05** Build `fixtures/`: 4 small repos with known answers
   - Includes a repo with Git AI notes, one with AI `Co-authored-by` trailers, one with a single-expert critical module, one multi-language
