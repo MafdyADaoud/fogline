@@ -500,6 +500,7 @@ pub fn build_otlp_metrics_payload(
                         str_attr("telemetry.sdk.name", "fogline"),
                         str_attr("fogline.repo.name", &report.repo_name),
                         bool_attr("fogline.privacy.aggregate_only", true),
+                        bool_attr("fogline.privacy.consenting_experts_only", true),
                     ]
                 },
                 "scopeMetrics": [
@@ -616,7 +617,7 @@ fn build_module_metrics(
         ),
         gauge_metric(
             "fogline.module.experts",
-            "Aggregate count of experts meeting the policy expert_threshold.",
+            "Aggregate count of consenting experts meeting the policy expert_threshold.",
             "{expert}",
             &expert_pts,
         ),

@@ -7,12 +7,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fogline_core::{ScoringConfig, Signal, VisibilityLevel, evidence_with_config, score};
+use fogline_core::{ScoringConfig, Signal, evidence_with_config, score};
 use sqlx::Row;
 
 use crate::churn_ops::signal_from_row;
 use crate::error::StoreError;
-use crate::models::{MemberConsent, MemberRole, ModuleAggregateStats, ViewerContext};
+use crate::models::{MemberRole, ModuleAggregateStats, ViewerContext};
 use crate::sqlite::SqliteStore;
 
 const SECONDS_PER_DAY: f64 = 86_400.0;
@@ -58,7 +58,7 @@ impl SqliteStore {
     /// Return aggregate-only team health rows for `repo_id` comparing expert counts at
     /// `period_start` against current `comprehension_scores` (`now_secs`).
     ///
-    /// Only members who consented to at least [`VisibilityLevel::Lead`] are counted, the viewer
+    /// Only members who consented to at least `lead` visibility are counted, the viewer
     /// included: on a small team even a bare count can point at one person. The policy's own
     /// visibility level doesn't matter here, because no individual is shown.
     ///
@@ -79,13 +79,13 @@ impl SqliteStore {
                 value: viewer.role.as_str().to_string(),
             });
         }
-        let counted_members = self.counted_team_members(viewer).await?;
+        let mut counted_members = self.countable_member_ids().await?;
+        counted_members.retain(|id| in_team_scope(viewer, id));
         let modules: Vec<ModuleAggregateStats> =
             self.list_module_aggregate_stats(repo_id, scoring.expert_threshold).await?;
 
-        let current_by_module = self
-            .scoped_current_expert_counts(repo_id, scoring.expert_threshold, &counted_members)
-            .await?;
+        let current_by_module =
+            self.expert_counts_among(repo_id, scoring.expert_threshold, &counted_members).await?;
         let previous_by_module = self
             .scoped_period_expert_counts(repo_id, &modules, scoring, period_start, &counted_members)
             .await?;
@@ -110,58 +110,6 @@ impl SqliteStore {
             })
             .collect();
         Ok(rows)
-    }
-
-    /// Members whose expertise may be counted for `viewer`: in the viewer's scope and consenting to
-    /// `lead` visibility or wider.
-    async fn counted_team_members(
-        &self,
-        viewer: &ViewerContext,
-    ) -> Result<BTreeSet<String>, StoreError> {
-        let rows =
-            sqlx::query("SELECT id, consent_json FROM members").fetch_all(self.pool()).await?;
-        let mut counted = BTreeSet::new();
-        for row in rows {
-            let member_id: String = row.try_get("id")?;
-            let consent_json: String = row.try_get("consent_json")?;
-            let consent: MemberConsent = serde_json::from_str(&consent_json)?;
-            if consent.max_visibility >= VisibilityLevel::Lead && in_team_scope(viewer, &member_id)
-            {
-                counted.insert(member_id);
-            }
-        }
-        Ok(counted)
-    }
-
-    async fn scoped_current_expert_counts(
-        &self,
-        repo_id: &str,
-        expert_threshold: f64,
-        counted_members: &BTreeSet<String>,
-    ) -> Result<BTreeMap<String, u32>, StoreError> {
-        let rows = sqlx::query(
-            "SELECT cs.module_id, cs.member_id, cs.score
-             FROM comprehension_scores cs
-             INNER JOIN modules mo ON mo.id = cs.module_id
-             WHERE mo.repo_id = ?",
-        )
-        .bind(repo_id)
-        .fetch_all(self.pool())
-        .await?;
-
-        let mut counts: BTreeMap<String, u32> = BTreeMap::new();
-        for row in rows {
-            let member_id: String = row.try_get("member_id")?;
-            if !counted_members.contains(&member_id) {
-                continue;
-            }
-            let s: f64 = row.try_get("score")?;
-            if s >= expert_threshold {
-                let module_id: String = row.try_get("module_id")?;
-                *counts.entry(module_id).or_insert(0) += 1;
-            }
-        }
-        Ok(counts)
     }
 
     async fn scoped_period_expert_counts(
