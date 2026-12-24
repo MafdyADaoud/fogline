@@ -306,7 +306,7 @@ fn other_events_do_nothing() {
     fixture.pull_request = Value::Null;
     let run = fixture.run("push", &[], &[]);
     assert!(run.output.status.success(), "{}", run.text());
-    assert!(run.requests.is_empty());
+    assert_eq!(run.requests, []);
 }
 
 #[test]
