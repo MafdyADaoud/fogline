@@ -126,10 +126,11 @@ cosign verify-blob SHA256SUMS.txt \
   --certificate-identity-regexp '^https://github.com/MafdyADaoud/fogline/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-gh attestation verify "fogline-v0.2.0-$target.tar.gz" --repo MafdyADaoud/fogline
+gh attestation verify "fogline-v0.2.0-$target.tar.gz" --owner MafdyADaoud \
+  --signer-workflow MafdyADaoud/fogline/.github/workflows/release.yml
 ```
 
-v0.1.0 and v0.2.0 were signed before the repository moved from `MafdyADaoud/fogline` to `fogline-dev/fogline`, so their signatures name the old address. From the next release on, use `fogline-dev/fogline` in both commands.
+v0.1.0 and v0.2.0 were signed before the repository moved from `MafdyADaoud/fogline` to `fogline-dev/fogline`, so their signatures name the old address and GitHub lists their attestations under the old owner. From the next release on, use `fogline-dev/fogline` in the first command and `--repo fogline-dev/fogline` in the second.
 
 </details>
 

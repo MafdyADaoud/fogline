@@ -12,6 +12,10 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 
 - The repository moved to `fogline-dev/fogline`. Workflows that use the GitHub Action should change `MafdyADaoud/fogline/integrations/github-action` to `fogline-dev/fogline/integrations/github-action`. The signatures of v0.1.0 and v0.2.0 still name the old address; the README shows how to check them.
 
+### Fixed
+
+- GitHub Action: v0.2.0 can no longer check its own build attestation, because GitHub does not find attestations through a repository that has moved. The installer now looks them up under the old owner for v0.1.0 and v0.2.0.
+
 ## [0.2.0] - 2026-12-24
 
 Fogline now covers pull requests, AI agents and self-hosting: briefings, private self-checks and merge gates, an MCP server, agent hooks, editor and Backstage plugins, and adapters for GitLab, Azure DevOps and Bitbucket.

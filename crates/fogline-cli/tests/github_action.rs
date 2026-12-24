@@ -378,17 +378,15 @@ fn install_calls(version: &str) -> String {
 
 #[test]
 fn only_releases_from_before_the_move_may_be_signed_by_the_old_repository() {
-    for (version, signer) in [
-        ("v0.1.0", "MafdyADaoud/fogline"),
-        ("v0.2.0", "MafdyADaoud/fogline"),
-        ("v0.2.1", "fogline-dev/fogline"),
-        ("v0.2.0-rc.1", "fogline-dev/fogline"),
-    ] {
+    // GitHub finds attestations from before the move only through the old owner.
+    let old = "--owner MafdyADaoud --signer-workflow MafdyADaoud/fogline/";
+    let new = "--repo fogline-dev/fogline --signer-workflow fogline-dev/fogline/";
+    for (version, source) in
+        [("v0.1.0", old), ("v0.2.0", old), ("v0.2.1", new), ("v0.2.0-rc.1", new)]
+    {
         let calls = install_calls(version);
         assert!(
-            calls.contains(&format!(
-                "--repo {signer} --signer-workflow {signer}/.github/workflows/release.yml"
-            )),
+            calls.contains(&format!("{source}.github/workflows/release.yml")),
             "{version}: {calls}"
         );
         assert!(

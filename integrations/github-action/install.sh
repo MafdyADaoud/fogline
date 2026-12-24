@@ -52,13 +52,16 @@ else
   # Fogline's own release workflow built it.
   if [ "$GITHUB_SERVER_URL" = https://github.com ] && command -v gh > /dev/null; then
     # Releases up to v0.2.0 were built before the repository moved to the fogline-dev organization.
-    # Their certificates name the old address for good, so accept it for exactly those versions.
+    # Their certificates name the old address for good, and GitHub finds their attestations only
+    # through the old owner. Accept that for exactly those versions.
     case "$INPUT_VERSION" in
-      v0.1.0 | v0.2.0) signer=MafdyADaoud/fogline ;;
-      *) signer=$repo ;;
+      v0.1.0 | v0.2.0)
+        source=(--owner MafdyADaoud
+          --signer-workflow MafdyADaoud/fogline/.github/workflows/release.yml) ;;
+      *)
+        source=(--repo "$repo" --signer-workflow "$repo/.github/workflows/release.yml") ;;
     esac
-    gh attestation verify "$archive" --repo "$signer" \
-      --signer-workflow "$signer/.github/workflows/release.yml" ||
+    gh attestation verify "$archive" "${source[@]}" ||
       fail "The build attestation of $archive could not be verified"
   else
     echo "::notice title=Fogline::Checksum verified. The build attestation was not checked, because that needs the GitHub CLI and github.com."
