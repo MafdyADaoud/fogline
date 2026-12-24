@@ -589,6 +589,75 @@ async fn action_mode_rejects_non_sha_event_commits() {
     assert!(matches!(action.list_changed_files(&pr_ref).await, Err(PlatformError::GitCommand(_))));
 }
 
+#[tokio::test]
+async fn action_mode_leaves_out_changes_merged_to_the_target_branch_since() {
+    let (dir, event_path, base_sha, head_sha) = setup_pr_workspace();
+    let ws = dir.path.join("workspace");
+    // Someone else's change lands on the target branch after the pull request branched off.
+    run_git(&ws, &["checkout", "-q", "-b", "target", &base_sha]);
+    fs::write(ws.join("src/unrelated.rs"), "pub fn other() {}\n").expect("write unrelated");
+    run_git(&ws, &["add", "-A"]);
+    run_git(
+        &ws,
+        &[
+            "-c",
+            "user.name=Bob",
+            "-c",
+            "user.email=bob@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "unrelated",
+        ],
+    );
+    let moved_base = run_git(&ws, &["rev-parse", "HEAD"]);
+
+    let pr_ref = PullRequestRef { repo: RepoRef::parse("acme/app").expect("repo"), number: 42 };
+    let changed_files_against = async |base: &str| {
+        let event = json!({
+            "repository": { "full_name": "acme/app" },
+            "pull_request": pull_request_json(base, &head_sha)
+        });
+        fs::write(&event_path, event.to_string()).expect("rewrite event.json");
+        let action = GitHubActionAdapter::with_transport(
+            GitHubActionConfig {
+                token: "action-tok".to_string(),
+                event_path: event_path.clone(),
+                repository: RepoRef::parse("acme/app").expect("repo"),
+                workspace_dir: ws.clone(),
+                api_base_url: "https://api.github.example/api/v3".to_string(),
+            },
+            RecordingGitHubTransport::new(base.to_string(), head_sha.clone()),
+        )
+        .expect("construct action adapter");
+        action.list_changed_files(&pr_ref).await
+    };
+
+    let at_branch_point = changed_files_against(&base_sha).await.expect("changed files");
+    let after_target_moved = changed_files_against(&moved_base).await.expect("changed files");
+    assert_eq!(after_target_moved, at_branch_point);
+    assert!(after_target_moved.iter().all(|f| f.path != "src/unrelated.rs"));
+
+    // Without a common ancestor (as in a shallow clone) it fails instead of guessing.
+    run_git(&ws, &["checkout", "-q", "--orphan", "rootless"]);
+    run_git(
+        &ws,
+        &[
+            "-c",
+            "user.name=Bob",
+            "-c",
+            "user.email=bob@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "rootless",
+        ],
+    );
+    let rootless = run_git(&ws, &["rev-parse", "HEAD"]);
+    let err = changed_files_against(&rootless).await.expect_err("no merge base");
+    assert!(err.to_string().contains("shallow clone"), "{err}");
+}
+
 /// Serves one page of comments whose `Link: rel="next"` points at another host.
 struct OffOriginLinkTransport {
     requests: Arc<Mutex<Vec<String>>>,
