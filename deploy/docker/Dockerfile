@@ -3,10 +3,10 @@
 # Requires Rust 1.95 (workspace MSRV).
 #
 # Standard build:
-#   docker build -f deploy/docker/Dockerfile -t fogline:0.1.0 .
+#   docker build -f deploy/docker/Dockerfile -t fogline:0.2.0 .
 #
 # Air-gapped build (with pre-vendored crates via `cargo vendor`):
-#   docker build -f deploy/docker/Dockerfile --build-arg CARGO_OFFLINE=--offline -t fogline:0.1.0 .
+#   docker build -f deploy/docker/Dockerfile --build-arg CARGO_OFFLINE=--offline -t fogline:0.2.0 .
 
 FROM rust:1.95-bookworm AS builder
 

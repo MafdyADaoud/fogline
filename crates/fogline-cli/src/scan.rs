@@ -1163,7 +1163,7 @@ pub fn render_terminal_report(summary: &ScanSummary) -> String {
 /// Shown when no module has an expert, so a first scan explains the fog instead of only
 /// showing it.
 pub const NO_EXPERTS_MESSAGE: &str = "No verified experts yet. History can't prove understanding \
-                                      on its own; explain-backs arrive in Phase 2.";
+                                      on its own; run `fogline check` to show it.";
 
 /// Whether the scan found modules but no expert on any of them.
 #[must_use]

@@ -2,7 +2,7 @@
 
 Fogline is built in public, one task at a time. Each task has acceptance criteria; full details, data model and formulas are in [docs/PLAN.md](docs/PLAN.md).
 
-**Done so far:** Phase 1 complete (`P1-01` to `P1-09`): the workspace and CI, the policy model, git history and attribution, tree-sitter modules, the scoring engine, the local SQLite store, the `fogline scan`, `map` and `policy` commands, the WebAssembly build, and the `v0.1.0` public release.
+**Done so far:** Phase 1 complete (`P1-01` to `P1-09`): the workspace and CI, the policy model, git history and attribution, tree-sitter modules, the scoring engine, the local SQLite store, the `fogline scan`, `map` and `policy` commands, the WebAssembly build, and the `v0.1.0` public release. `v0.2.0` adds the PR loop (`P2-01` to `P2-05`, `P2-07`, `P2-08`: briefings, self-checks, merge gates, digests and XP), the GitLab, Azure DevOps and Bitbucket adapters, the MCP server, agent hooks, the editor and Backstage plugins, the Helm chart, and compliance, incident and OpenTelemetry exports.
 
 Want to pick up a task? Comment on its issue or open a [discussion](https://github.com/MafdyADaoud/fogline/discussions) first so work is not duplicated.
 
