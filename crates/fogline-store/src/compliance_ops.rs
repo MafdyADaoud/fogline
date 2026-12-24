@@ -131,7 +131,8 @@ pub struct ComplianceModuleRow {
     pub criticality: f64,
     /// Whether this module is critical under the resolved policy.
     pub is_critical: bool,
-    /// Current count of experts meeting `expert_threshold`.
+    /// Current count of experts meeting `expert_threshold` who consented to `lead` visibility or
+    /// wider.
     pub expert_count: u32,
     /// Minimum experts required by the resolved policy.
     pub min_experts: u32,
@@ -400,7 +401,8 @@ impl SqliteStore {
     /// `[since_secs, until_secs]` (inclusive Unix seconds UTC).
     ///
     /// Never returns member IDs, display names, emails, individual scores, `best_score`,
-    /// self-check answers/feedback/grades, or source code snippets. Audit actors are pseudonymized
+    /// self-check answers/feedback/grades, or source code snippets. Expert counts, and the coverage
+    /// built on them, include only members who consented to `lead` visibility or wider. Audit actors are pseudonymized
     /// via [`pseudonymize_actor`].
     ///
     /// # Errors
@@ -489,17 +491,16 @@ impl SqliteStore {
             by_module.entry(module_id).or_default().add(kind, cnt);
         }
 
+        let countable = self.countable_member_ids().await?;
+        let expert_counts = self.expert_counts_among(repo_id, expert_threshold, &countable).await?;
+
         // Query module metadata and aggregate expert count only (never `best_score` or member IDs).
         let module_rows = sqlx::query(
-            "SELECT mo.id, mo.root_path, mo.name, mo.language, mo.line_count, mo.criticality,
-                    COUNT(CASE WHEN cs.score >= ? THEN 1 END) AS expert_count
+            "SELECT mo.id, mo.root_path, mo.name, mo.language, mo.line_count, mo.criticality
              FROM modules mo
-             LEFT JOIN comprehension_scores cs ON cs.module_id = mo.id
              WHERE mo.repo_id = ?
-             GROUP BY mo.id, mo.root_path, mo.name, mo.language, mo.line_count, mo.criticality
              ORDER BY mo.root_path ASC",
         )
-        .bind(expert_threshold)
         .bind(repo_id)
         .fetch_all(self.pool())
         .await?;
@@ -511,11 +512,7 @@ impl SqliteStore {
             let module_id: String = row.try_get("id")?;
             let root_path: String = row.try_get("root_path")?;
             let line_count = non_negative_u64(row.try_get("line_count")?, "line_count")?;
-            let expert_raw: i64 = row.try_get("expert_count")?;
-            let expert_count = u32::try_from(expert_raw).map_err(|_| StoreError::InvalidValue {
-                field: "expert_count",
-                value: expert_raw.to_string(),
-            })?;
+            let expert_count = expert_counts.get(&module_id).copied().unwrap_or(0);
             let stored_criticality: f64 = row.try_get("criticality")?;
             let listed_critical = listed_critical_paths.contains(&root_path);
             let criticality = if listed_critical {
@@ -670,7 +667,7 @@ impl SqliteStore {
 mod tests {
     use std::collections::BTreeSet;
 
-    use fogline_core::SignalKind;
+    use fogline_core::{SignalKind, VisibilityLevel};
 
     use crate::models::{
         AuditLogRecord, CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord,
@@ -995,6 +992,30 @@ mod tests {
         assert_eq!(report.audit_entries.len(), 2);
         assert_eq!(report.audit_entries[0].actor_ref, pseudonymize_actor("bob.secret@example.com"));
         assert!(report.audit_entries[1].summary.contains("[redacted-email]"));
+
+        // Alice is an expert on payments but hasn't consented, so she isn't counted until she does.
+        assert_eq!(report.modules[0].expert_count, 0);
+        store
+            .change_own_visibility_consent("m-alice", VisibilityLevel::Lead, 2_050)
+            .await
+            .expect("alice consents");
+        let consented = store
+            .compliance_report(
+                "repo:api:1",
+                1_000,
+                2_100,
+                0.6,
+                0.5,
+                1,
+                &listed,
+                Some("acme/api"),
+                2_100,
+            )
+            .await
+            .expect("report after consent");
+        assert_eq!(consented.modules[0].expert_count, 1);
+        assert_eq!(consented.covered_critical_modules, 1);
+        assert_eq!(consented.audit_entries.len(), 2, "who consented, and when, stays out");
 
         // Serialize entire report and confirm zero PII, individual scores, answers, or code leak.
         let json = serde_json::to_string(&report).expect("serialize report");

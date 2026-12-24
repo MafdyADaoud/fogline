@@ -567,7 +567,7 @@ pub struct OnCallModuleRisk {
     pub incidents: u32,
     /// Most recent incident timestamp (Unix seconds) within the window, if any.
     pub last_incident_at: Option<i64>,
-    /// Count of experts meeting `scoring.expert_threshold`.
+    /// Count of consenting experts meeting `scoring.expert_threshold`.
     pub experts: u32,
     /// Minimum experts required from `scoring.min_experts`.
     pub min_experts: u32,
@@ -1182,7 +1182,8 @@ pub async fn build_on_call_brief(
         knowledge_context,
         knowledge_context_note,
         privacy_note: "Aggregate-only brief — no member names, emails, individual scores, \
-                       private notes, or source code snippets."
+                       private notes, or source code snippets. Experts counted are only members \
+                       who consented to `lead` visibility or wider."
             .to_string(),
     })
 }

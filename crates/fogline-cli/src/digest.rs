@@ -1,17 +1,22 @@
 //! `fogline digest`: render and send team-level weekly Slack, Microsoft Teams, and Discord digests.
 //!
 //! Digests are strictly aggregate-only (no member names, emails, individual scores or source
-//! snippets) and respect `notify.working_week` and `notify.quiet_hours`.
+//! snippets), count only consenting members as experts, and respect `notify.working_week` and `notify.quiet_hours`.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use clap::ValueEnum;
 use fogline_core::policy::{DigestCadence, NotifyChannel};
-use fogline_core::{DigestScheduleDecision, Policy, evaluate_digest_schedule};
+use fogline_core::{
+    DigestScheduleDecision, Policy, comprehension_debt, count_experts, evaluate_digest_schedule,
+    understanding_coverage,
+};
 use fogline_platforms::transport::{HttpMethod, HttpRequest, HttpTransport, ReqwestTransport};
+use fogline_store::SqliteStore;
 use serde::Serialize;
 use serde_json::{Value, json};
 use url::Url;
@@ -27,8 +32,8 @@ const TEAMS_HOST_SUFFIXES: &[&str] =
 const DISCORD_HOOK_HOSTS: &[&str] = &["discord.com", "discordapp.com"];
 const DISCORD_HOOK_PATH_PREFIX: &str = "/api/webhooks/";
 const DISCORD_EMBED_COLOR: u32 = 3_447_003;
-const PRIVACY_FOOTER: &str =
-    "Team-level aggregate only — no names, emails, individual scores or code snippets.";
+const PRIVACY_FOOTER: &str = "Team-level aggregate only — no names, emails, individual scores or code snippets. Experts \
+     counted are only people who agreed to it with `fogline consent`.";
 
 /// CLI value enum for `--channel` on `fogline digest`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -69,6 +74,10 @@ pub struct DigestCliArgs {
     /// Environment variable holding the incoming webhook URL (defaults per channel).
     #[arg(long)]
     pub webhook_env: Option<String>,
+    /// Local `SQLite` database path holding members' consent (defaults to
+    /// `<path>/.fogline/fogline.db`; without one, nobody is counted as an expert).
+    #[arg(long)]
+    pub db: Option<PathBuf>,
     /// Print the rendered JSON payload without sending an HTTP request.
     #[arg(long)]
     pub dry_run: bool,
@@ -106,7 +115,7 @@ const fn channel_label(channel: NotifyChannel) -> &'static str {
 pub struct DigestModuleEntry {
     /// Repository-relative module root path.
     pub root_path: String,
-    /// Count of experts (`score >= expert_threshold`).
+    /// Count of consenting experts (`score >= expert_threshold`).
     pub experts: u32,
     /// Required minimum experts from policy.
     pub min_experts: u32,
@@ -677,7 +686,9 @@ pub fn run_digest_command(args: &DigestCliArgs) -> Result<()> {
         );
     }
     let now_unix_secs = args.now_unix.unwrap_or_else(current_unix_secs);
-    let summary = run_scan_pipeline(&args.path, args.months, None, false)?;
+    let mut summary = run_scan_pipeline(&args.path, args.months, args.db.as_deref(), false)?;
+    let db = args.db.clone().unwrap_or_else(|| args.path.join(".fogline").join("fogline.db"));
+    count_only_consenting(&mut summary, &consenting_emails(&db)?);
 
     if args.dry_run {
         let render_channel = effective_channel.unwrap_or(NotifyChannel::Slack);
@@ -743,6 +754,55 @@ pub fn run_digest_command(args: &DigestCliArgs) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Lowercased emails of members who consented to being counted. Without a database nobody has.
+fn consenting_emails(db: &Path) -> Result<BTreeSet<String>> {
+    if !db.is_file() {
+        return Ok(BTreeSet::new());
+    }
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    rt.block_on(async {
+        let store = SqliteStore::open_path(db)
+            .await
+            .with_context(|| format!("failed to open `{}`", db.display()))?;
+        Ok(store.countable_member_emails().await?)
+    })
+}
+
+/// Recompute every expert-based figure in `summary` from consenting members only (#82).
+///
+/// The scan itself counts everyone, which is fine on a developer's own machine. A digest goes to
+/// a shared channel, where a bare count on a small team can point at one person.
+fn count_only_consenting(summary: &mut ScanSummary, consenting: &BTreeSet<String>) {
+    let ai_shares: BTreeMap<String, f64> =
+        summary.modules.iter().map(|m| (m.root_path.clone(), m.ai_share)).collect();
+    let mut recounted = BTreeMap::new();
+    let mut critical_experts = Vec::new();
+    for module in &mut summary.report.modules {
+        module.member_scores.retain(|email, _| consenting.contains(&email.to_lowercase()));
+        let scores: Vec<f64> = module.member_scores.values().copied().collect();
+        module.experts = count_experts(&scores, summary.expert_threshold);
+        module.comprehension_debt = comprehension_debt(
+            module.criticality,
+            module.experts,
+            summary.min_experts,
+            ai_shares.get(&module.root_path).copied().unwrap_or(0.0),
+        );
+        if module.is_critical {
+            critical_experts.push(module.experts);
+        }
+        recounted.insert(module.root_path.clone(), (module.experts, module.comprehension_debt));
+    }
+    for module in &mut summary.modules {
+        if let Some(&(experts, debt)) = recounted.get(&module.root_path) {
+            module.experts = experts;
+            module.comprehension_debt = debt;
+        }
+    }
+    summary.report.understanding_coverage =
+        understanding_coverage(&critical_experts, summary.min_experts);
+    summary.report.total_debt = summary.report.modules.iter().map(|m| m.comprehension_debt).sum();
 }
 
 fn current_unix_secs() -> i64 {
@@ -1133,6 +1193,7 @@ mod tests {
         let (repo, _summary) = scan_secret_author_repo();
         for ch in [DigestChannelArg::Slack, DigestChannelArg::Teams, DigestChannelArg::Discord] {
             run_digest_command(&DigestCliArgs {
+                db: None,
                 path: repo.path.clone(),
                 months: 0,
                 policy_file: None,

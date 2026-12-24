@@ -23,6 +23,8 @@ use crate::policy_cmd::{load_policy_file, load_repo_policy_or_default};
 use crate::scan::repo_id_for;
 
 const SECONDS_PER_DAY: i64 = 86_400;
+const CONSENTING_EXPERTS_NOTE: &str =
+    "Only members who consented to `lead` visibility or wider; real coverage may be higher.";
 const PRIVACY_ATTESTATION: &str = "Aggregate-only compliance report. Contains no member names, emails, individual comprehension scores, peak per-module scores, self-check answer text, or source code snippets. Audit actors are pseudonymized via domain-separated SHA-256.";
 
 // PDF 1.4 layout constants (US Letter, points).
@@ -456,6 +458,7 @@ fn csv_summary_rows(
         ("expert_threshold", format!("{:.4}", report.expert_threshold)),
         ("critical_threshold", format!("{:.4}", report.critical_threshold)),
         ("min_experts", report.min_experts.to_string()),
+        ("expert_counts_include", CONSENTING_EXPERTS_NOTE.to_string()),
         ("self_checks_created", report.self_checks_created.to_string()),
         ("self_checks_completed", report.self_checks_completed.to_string()),
         ("self_checks_pending", report.self_checks_pending.to_string()),
@@ -963,6 +966,10 @@ pub fn render_pdf(report: &ComplianceReportData) -> Vec<u8> {
         report.expert_threshold, report.critical_threshold, report.min_experts
     );
     b.text("F1", 9.0, PDF_MARGIN_X + 86.0, b.y, &policy_line);
+    b.y -= 14.0;
+
+    b.text("F2", 9.0, PDF_MARGIN_X, b.y, "Experts counted:");
+    b.text("F1", 9.0, PDF_MARGIN_X + 86.0, b.y, CONSENTING_EXPERTS_NOTE);
     b.y -= 24.0;
 
     // Executive summary.
