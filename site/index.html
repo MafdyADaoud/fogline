@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fogline: who on your team understands your code?</title>
+<meta name="description" content="Fogline measures who understands each part of your codebase, not who typed it. Open source, runs on your machine, private by default.">
+<meta property="og:title" content="Who on your team understands your code?">
+<meta property="og:description" content="Fogline measures who understands each part of your codebase, not who typed it.">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2l12 7v14l-12 7-12-7V9z' fill='%23f5b942'/%3E%3C/svg%3E">
+<style>
+:root { color-scheme: dark; --night: #0b1020; --dusk: #1a2238; --ink: #f1f4fa; --soft: #b9c3d8; --amber: #f5b942; --teal: #4fd1c5; --line: #3a4560; }
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--night); color: var(--ink); font: 17px/1.6 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; overflow-x: clip; }
+a { color: var(--teal); text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--teal); outline-offset: 3px; }
+.band { padding: clamp(40px, 6vw, 88px) max(5vw, 18px); }
+.wrap { max-width: 1160px; margin: 0 auto; }
+h1, h2 { line-height: 1.08; letter-spacing: -.02em; text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(2.3rem, 5.2vw, 3.9rem); max-width: 15ch; }
+h2 { font-size: clamp(1.7rem, 3.2vw, 2.4rem); max-width: 22ch; }
+p { margin: 0; max-width: 62ch; }
+code { font: .92em/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+
+.hero { position: relative; padding-top: 20px; padding-bottom: 0; background: linear-gradient(160deg, #0b1020 10%, #1c2640); overflow: hidden; }
+.hero > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hero .wrap { position: relative; }
+header { display: flex; justify-content: space-between; align-items: center; min-height: 48px; margin-bottom: clamp(32px, 5vw, 68px); }
+header b { font-size: 1.35rem; letter-spacing: -.02em; }
+header a { display: inline-block; padding: 10px 0; }
+.lead { margin: 20px 0 28px; font-size: 1.2rem; color: var(--soft); max-width: 54ch; }
+form { display: flex; flex-wrap: wrap; gap: 10px; max-width: 540px; }
+label { width: 100%; font-weight: 600; }
+input, button { min-height: 50px; font: inherit; border-radius: 8px; }
+input[type=email] { flex: 1 1 240px; padding: 0 16px; color: #0b1020; background: #fff; border: 0; }
+button { padding: 0 24px; border: 0; background: var(--amber); color: #1a1303; font-weight: 700; cursor: pointer; }
+button:hover { background: #ffce6b; }
+.note { margin-top: 12px; font-size: .92rem; color: var(--soft); }
+figure { margin: clamp(36px, 5vw, 64px) 0 0; }
+figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; box-shadow: 0 -10px 60px #0008; }
+.caption { background: var(--dusk); padding-block: 22px; color: var(--soft); }
+.caption p { max-width: 86ch; }
+
+.scores { background: #f3f5fa; color: #131a2e; }
+.scores p { margin-top: 16px; color: #414c66; }
+.bars { list-style: none; margin: 40px 0 0; padding: 0; display: grid; gap: 20px; }
+.bars li { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 6px 28px; align-items: center; }
+.track { position: relative; height: 40px; background: #dfe4ef; }
+.track i { display: block; height: 100%; width: calc(var(--s) * 100%); background: #7d88a3; }
+.track::after { content: ""; position: absolute; left: 60%; top: -10px; bottom: -10px; border-left: 2px dashed #131a2e; }
+.track b { position: absolute; left: calc(var(--s) * 100% + 10px); top: 0; line-height: 40px; }
+.yes .track i { background: #0d9488; }
+.yes strong { color: #0b766c; }
+
+.run { background: var(--night); }
+dl { margin: 36px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 30px 44px; }
+dt { font-weight: 700; font-size: 1.1rem; }
+dt code { color: var(--amber); }
+dd { margin: 4px 0 0; color: var(--soft); }
+pre { margin: 40px 0 14px; padding: 20px 22px; background: #050812; border-radius: 10px; overflow-x: auto; }
+
+.private { background: var(--teal); color: #06201d; }
+.private ul { margin: 28px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 24px 44px; }
+.private li b { display: block; font-size: 1.1rem; }
+.private a { color: inherit; }
+.private p { margin-top: 28px; }
+
+footer.band { padding-block: 32px; background: var(--dusk); color: var(--soft); }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; align-items: center; }
+footer a { padding: 8px 0; }
+footer span { margin-right: auto; }
+@media (max-width: 640px) {
+  .hero > svg g g { display: none; }
+  .bars li { grid-template-columns: minmax(0, 1fr); }
+  button { flex: 1 1 100%; }
+  figure { overflow: hidden; border-radius: 12px 12px 0 0; }
+  figure img { width: 200%; max-width: none; border-radius: 12px 0 0; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<main>
+<section class="hero band">
+  <svg aria-hidden="true" preserveAspectRatio="xMaxYMin slice" viewBox="0 0 1200 760">
+    <defs>
+      <pattern id="hex" width="76" height="132" patternUnits="userSpaceOnUse">
+        <path id="h" d="M38 4l33 19v38L38 80 5 61V23zM0 70l33 19v38L0 146M76 70L43 89v38l33 19M0 -62l33 19v38L0 14M76 -62L43 -43v38l33 19" fill="none" stroke="#8892a6" stroke-opacity=".17"/>
+      </pattern>
+      <linearGradient id="fade"><stop offset=".35" stop-color="#fff" stop-opacity="0"/><stop offset=".8" stop-color="#fff"/></linearGradient>
+      <mask id="m"><rect width="1200" height="760" fill="url(#fade)"/></mask>
+    </defs>
+    <g mask="url(#m)">
+      <rect width="1200" height="760" fill="url(#hex)"/>
+      <g fill="#f5b942">
+        <path d="M950 136l33 19v38l-33 19-33-19v-38z" opacity=".9"/>
+        <path d="M988 202l33 19v38l-33 19-33-19v-38z" opacity=".55"/>
+        <path d="M1026 136l33 19v38l-33 19-33-19v-38z" opacity=".3"/>
+        <path d="M1102 268l33 19v38l-33 19-33-19v-38z" opacity=".75"/>
+      </g>
+      <g fill="#4fd1c5">
+        <path d="M1064 202l33 19v38l-33 19-33-19v-38z" opacity=".85"/>
+      </g>
+    </g>
+  </svg>
+  <div class="wrap">
+    <header><b>Fogline</b><a href="https://github.com/MafdyADaoud/fogline">GitHub</a></header>
+    <h1>Who on your team understands your code?</h1>
+    <p class="lead">Git can tell you who committed a line. When an AI agent wrote it, that says little about who can explain it. Fogline measures understanding, module by module, and shows you where nobody has it.</p>
+    <form id="waitlist" action="{{WAITLIST_FORM_ACTION}}" method="post">
+      <label for="email">Join the waitlist for the team version</label>
+      <input id="email" type="email" name="email" autocomplete="email" placeholder="you@company.com" required>
+      <input type="hidden" name="embed" value="1">
+      <button type="submit">Join the waitlist</button>
+    </form>
+    <p class="note">Your address is used for Fogline updates only. Unsubscribe at any time.</p>
+    <figure><img src="map.png" width="1120" height="741" alt="Fogline map of its own repository. AI share 58.5%, understanding coverage 0%, 3 critical modules. Each module card shows experts, best score, AI share, criticality and debt; no module has the two experts it needs."></figure>
+  </div>
+</section>
+<section class="caption band"><div class="wrap"><p>This is Fogline’s map of its own repository on 24 December 2026. AI agents wrote at least 58.5% of the lines added, and none of the three critical modules has two people who understand it yet. We publish it because this is the problem we are building for.</p></div></section>
+
+<section class="scores band"><div class="wrap">
+  <h2>Approving code is not the same as understanding it</h2>
+  <p>Work that shows understanding adds evidence to a score from 0 to 1. The score fades with time, and as other people change the code. At 0.60, Fogline counts someone as understanding a module.</p>
+  <ul class="bars">
+    <li style="--s:.21"><span>Approved 10 AI-written pull requests, no comments</span><div class="track"><i></i><b>0.21</b></div></li>
+    <li style="--s:.30"><span>Accepted 5 agent sessions into the module</span><div class="track"><i></i><b>0.30</b></div></li>
+    <li style="--s:.03"><span>Wrote it by hand a year ago, 70% rewritten since</span><div class="track"><i></i><b>0.03</b></div></li>
+    <li style="--s:.65" class="yes"><strong>Two real reviews and one explanation in their own words</strong><div class="track"><i></i><b>0.65</b></div></li>
+  </ul>
+  <p>The dashed line is the 0.60 threshold. These are the default settings, and your team can change every one of them. Run <code>fogline demo</code> to see the same numbers.</p>
+  <p>Fogline does not read review comments yet. Today it scores git history, self-checks, agent teach-backs, recorded decisions and incident fixes.</p>
+</div></section>
+
+<section class="run band"><div class="wrap">
+  <h2>What you can run today</h2>
+  <dl>
+    <div><dt><code>fogline scan</code></dt><dd>Reads your git history and reports AI share, critical modules and how many people understand each one.</dd></div>
+    <div><dt><code>fogline map</code></dt><dd>Writes the map above as one HTML file.</dd></div>
+    <div><dt><code>fogline check</code></dt><dd>Asks you a few private questions about your own change. Only you see the result.</dd></div>
+    <div><dt><code>fogline brief</code></dt><dd>Comments on a pull request with what changed, what is risky and what to check. Uses your own LLM key.</dd></div>
+    <div><dt><code>fogline gate</code></dt><dd>Warns about or blocks a merge on the paths you choose. Off, advisory, soft or hard.</dd></div>
+    <div><dt><code>fogline mcp</code></dt><dd>Lets a coding agent check how well a module is understood before it edits it.</dd></div>
+  </dl>
+<pre><code>cargo install fogline
+cd your-repo
+fogline scan
+fogline map</code></pre>
+  <p>Fogline is early software. The command line tool is open source under Apache-2.0. A hosted dashboard for teams is planned, and that is what the waitlist is for.</p>
+</div></section>
+
+<section class="private band"><div class="wrap">
+  <h2>Built for developers first, not for ranking them</h2>
+  <ul>
+    <li><b>Private by default</b>Your scores are visible to you alone until you choose otherwise.</li>
+    <li><b>Your consent, not your manager’s</b>A team can allow wider visibility. It cannot switch it on for you.</li>
+    <li><b>No source code stored</b>Fogline keeps paths, line ranges and hashes unless your team turns snippets on.</li>
+  </ul>
+  <p>The scoring model is open, so anyone it measures can <a href="https://github.com/MafdyADaoud/fogline/blob/main/crates/fogline-core/src/score.rs">read how it works</a>.</p>
+</div></section>
+</main>
+<footer class="band"><div class="wrap">
+  <span>Fogline, Apache-2.0</span>
+  <a href="#waitlist">Join the waitlist</a>
+  <a href="https://github.com/MafdyADaoud/fogline/issues/new?template=design_partner.yml">Become a design partner</a>
+  <a href="https://github.com/MafdyADaoud/fogline">GitHub</a>
+</div></footer>
+</body>
+</html>

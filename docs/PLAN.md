@@ -383,7 +383,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
 
 - [ ] **P0-01** Run 15 interviews with tech leads and CTOs (HUMAN)
   - Notes saved in `docs/research/`; top 5 pains ranked; pricing reactions recorded
-- [ ] **P0-02** Landing page with waitlist
+- [x] **P0-02** Landing page with waitlist
   - Static site, one headline, one demo image, email capture; deploys from `main`
 - [ ] **P0-03** Draft the launch essay "Your bus factor is lying to you"
   - Under 1,500 words, every claim linked to a source
