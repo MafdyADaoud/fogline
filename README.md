@@ -27,7 +27,7 @@
 **AI writes code faster than your team can understand it.** Your bus factor still counts who *typed* each line, but agents typed most of them. Fogline measures who actually **understands** each part of your codebase, shows where the fog is spreading, and helps developers push it back as part of their normal work.
 
 > [!IMPORTANT]
-> Fogline is **pre-alpha and built in public.** `fogline scan`, `fogline map` and `fogline policy` work today; PR briefings, self-checks and the MCP server are next. ⭐ **Star** and 👀 **Watch** the repo to follow along, or [become a design partner](#-become-a-design-partner).
+> Fogline is **pre-alpha and built in public.** Scans, the map, PR briefings, self-checks, merge gates and the MCP server work today. Code reviews don't count towards scores yet. ⭐ **Star** and 👀 **Watch** the repo to follow along, or [become a design partner](#-become-a-design-partner).
 
 ## 💡 Why Fogline
 
@@ -111,7 +111,7 @@ No verified experts yet. History can't prove understanding on its own; run `fogl
 Next: run `fogline map . --months 0` to see this as a fog-of-war map.
 ```
 
-The "No verified experts yet" line is expected on a first scan. Commits alone are weak evidence of understanding, so **Best score** shows how close each module is to having an expert (0.60), without naming anyone. Reviews, explain-backs (`fogline check`) and teach-backs are what turn the fog into clear ground. Scan results stay on your machine in `.fogline/fogline.db`, which Fogline keeps out of git.
+The "No verified experts yet" line is expected on a first scan. Commits alone are weak evidence of understanding, so **Best score** shows how close each module is to having an expert (0.60), without naming anyone. Explain-backs (`fogline check`), agent-session teach-backs, recorded decisions and incident fixes are what turn the fog into clear ground. Reviews will too, but Fogline doesn't collect them yet. Scan results stay on your machine in `.fogline/fogline.db`, which Fogline keeps out of git.
 
 <details>
 <summary><b>Check the signature</b></summary>
@@ -150,6 +150,8 @@ Wrote it by hand a year ago; 70% rewritten since     0.03  no
 Authorship is not understanding. Engagement is.
 ```
 
+The demo runs on example signals. Reviews are part of the model, but a real scan doesn't include them yet.
+
 </details>
 
 ## 🔬 How it works
@@ -158,7 +160,7 @@ Authorship is not understanding. Engagement is.
 flowchart LR
     subgraph Inputs
         A[Git history<br/>+ Git AI notes]
-        B[Pull requests<br/>& reviews]
+        B[Incident fixes]
         C[AI agent sessions<br/>via hooks]
         D[Self-checks &<br/>explain-backs]
     end
@@ -197,6 +199,8 @@ A team's **Understanding Coverage** is the share of critical modules with at lea
 | Recorded decision ("why") | 0.4 |
 | Accepting AI-written code | 0.15 |
 | Approval with no comments | 0.05 |
+
+Fogline doesn't collect every signal yet. Reviews, approvals, edits to AI-written code and answers to teammates have a weight in the model, but nothing records them so far.
 
 </details>
 
@@ -435,7 +439,7 @@ Not in CI-only or self-hosted mode. LLM calls use your own key and provider, and
 <details>
 <summary><b>Can't developers just paste the self-check into ChatGPT?</b></summary>
 
-They can. Questions target intent and runtime behaviour in *your* codebase, passive signals (reviews, edits, incident fixes) weigh more than quizzes, and self-checks are private and low-stakes, so there's little reason to cheat.
+They can. Questions target intent and runtime behaviour in *your* codebase, and self-checks are private and low-stakes, so there's little reason to cheat.
 
 </details>
 
