@@ -150,6 +150,9 @@ pub(crate) fn validate_git_ref(git_ref: &str) -> Result<(), PlatformError> {
 }
 
 /// Compute changed files and hunk-only patches strictly from the runner's local git repository.
+///
+/// Diffs from the merge base, as the platforms do: `base_sha` is the tip of the target branch, so
+/// diffing from it directly would blame the pull request for everything merged there since.
 pub(crate) fn local_changed_files(
     workspace_dir: &Path,
     base_sha: &str,
@@ -157,7 +160,8 @@ pub(crate) fn local_changed_files(
 ) -> Result<Vec<ChangedFile>, PlatformError> {
     validate_commit_sha(base_sha)?;
     validate_commit_sha(head_sha)?;
-    let range = format!("{base_sha}..{head_sha}");
+    let merge_base = local_merge_base(workspace_dir, base_sha, head_sha)?;
+    let range = format!("{merge_base}..{head_sha}");
     let status_bytes = run_git_bytes(
         workspace_dir,
         &["diff", "--no-ext-diff", "--no-textconv", "--name-status", "-M", "-z", &range],
@@ -185,6 +189,22 @@ pub(crate) fn local_changed_files(
             })
         })
         .collect()
+}
+
+fn local_merge_base(
+    workspace_dir: &Path,
+    base_sha: &str,
+    head_sha: &str,
+) -> Result<String, PlatformError> {
+    let out = run_git_bytes(workspace_dir, &["merge-base", base_sha, head_sha]).map_err(|e| {
+        PlatformError::GitCommand(format!(
+            "no common ancestor of `{base_sha}` and `{head_sha}` in the runner's checkout \
+             (shallow clone? check out the full history): {e}"
+        ))
+    })?;
+    let sha = String::from_utf8_lossy(&out).trim().to_string();
+    validate_commit_sha(&sha)?;
+    Ok(sha)
 }
 
 /// Read `path` at `git_ref` from the runner's local git objects (never from the network or FS).
