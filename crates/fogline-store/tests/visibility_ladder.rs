@@ -40,7 +40,7 @@ enum Who {
 const EVERYONE: [Who; 6] =
     [Who::Herself, Who::Teammate, Who::OwnLead, Who::OtherLead, Who::OtherMember, Who::Admin];
 
-/// Who may see `tara`'s score at each level once she has consented to it.
+/// Who may see `tara`'s score when the narrower of policy and consent is `level`.
 fn audience(level: VisibilityLevel) -> BTreeSet<Who> {
     let who: &[Who] = match level {
         VisibilityLevel::Private => &[Who::Herself],
@@ -154,10 +154,20 @@ async fn every_policy_consent_and_role_combination() {
     for consent in LEVELS {
         let (store, scope) = store_with_tara(consent).await;
         for policy in LEVELS {
-            let expected = if consent >= policy {
-                audience(policy)
-            } else {
-                audience(VisibilityLevel::Private)
+            // Written out rather than computed with `min`, which is what the code under test uses.
+            let expected = match (policy, consent) {
+                (VisibilityLevel::Private, _) | (_, VisibilityLevel::Private) => {
+                    audience(VisibilityLevel::Private)
+                }
+                (VisibilityLevel::Lead, _) | (_, VisibilityLevel::Lead) => {
+                    audience(VisibilityLevel::Lead)
+                }
+                (VisibilityLevel::Team, _) | (_, VisibilityLevel::Team) => {
+                    audience(VisibilityLevel::Team)
+                }
+                (VisibilityLevel::Public, VisibilityLevel::Public) => {
+                    audience(VisibilityLevel::Public)
+                }
             };
             let seen = who_sees_tara(&store, &scope, policy).await;
             assert_eq!(seen, expected, "policy {policy:?}, consent {consent:?}");
@@ -194,11 +204,15 @@ async fn nobody_sees_a_member_who_did_not_consent() {
 
 #[tokio::test]
 async fn a_wider_policy_never_overrides_narrower_consent() {
-    // Consent below the policy level hides the member from everyone else, even viewers who
-    // would be in the narrower consented audience.
+    // Consent below the policy level shows the member to the audience she chose, and no further.
     let (store, scope) = store_with_tara(VisibilityLevel::Lead).await;
     for policy in [VisibilityLevel::Team, VisibilityLevel::Public] {
         let seen = who_sees_tara(&store, &scope, policy).await;
-        assert_eq!(seen, BTreeSet::from([Who::Herself]), "policy {policy:?}");
+        let expected = BTreeSet::from([Who::Herself, Who::OwnLead, Who::Admin]);
+        assert_eq!(seen, expected, "policy {policy:?}");
     }
+    let (store, scope) = store_with_tara(VisibilityLevel::Team).await;
+    let seen = who_sees_tara(&store, &scope, VisibilityLevel::Public).await;
+    let expected = BTreeSet::from([Who::Herself, Who::Teammate, Who::OwnLead, Who::Admin]);
+    assert_eq!(seen, expected, "team consent under a public policy stays inside the team");
 }

@@ -254,13 +254,9 @@ async fn assert_viewer_privacy(
 ) {
     let viewer = viewer_for(who);
     let expect_tara_visible =
-        who == Who::TaraOwner || (consent >= policy_vis && can_see_tara(who, policy_vis));
-    let expect_team_knowledge = who == Who::TaraOwner
-        || (policy_vis != VisibilityLevel::Private
-            && consent >= policy_vis
-            && consent >= VisibilityLevel::Team
-            && can_see_tara(who, VisibilityLevel::Team)
-            && can_see_tara(who, policy_vis));
+        who == Who::TaraOwner || (can_see_tara(who, consent) && can_see_tara(who, policy_vis));
+    // The entry itself is `team`, so consent and policy can each narrow it further.
+    let expect_team_knowledge = expect_tara_visible && can_see_tara(who, VisibilityLevel::Team);
 
     for transport in ["stdio", "http"] {
         let tag = format!("{transport} consent={consent:?} policy={policy_vis:?} who={who:?}");

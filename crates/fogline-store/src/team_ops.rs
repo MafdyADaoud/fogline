@@ -1,17 +1,18 @@
 //! Aggregate-only team health queries for MCP `team_health` (`P4-02`).
 //!
 //! Every query here enforces `viewer.role.is_lead_or_admin()` before touching the database,
-//! scopes `MemberRole::Lead` callers to `viewer.team_member_ids` (plus themselves), and returns
-//! strictly aggregate counts — never member IDs, names, emails, or individual scores.
+//! scopes `MemberRole::Lead` callers to `viewer.team_member_ids` (plus themselves), counts only
+//! members who consented to `lead` visibility or wider (#82), and returns strictly aggregate
+//! counts — never member IDs, names, emails, or individual scores.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fogline_core::{ScoringConfig, Signal, evidence_with_config, score};
+use fogline_core::{ScoringConfig, Signal, VisibilityLevel, evidence_with_config, score};
 use sqlx::Row;
 
 use crate::churn_ops::signal_from_row;
 use crate::error::StoreError;
-use crate::models::{MemberRole, ModuleAggregateStats, ViewerContext};
+use crate::models::{MemberConsent, MemberRole, ModuleAggregateStats, ViewerContext};
 use crate::sqlite::SqliteStore;
 
 const SECONDS_PER_DAY: f64 = 86_400.0;
@@ -35,27 +36,31 @@ pub struct TeamModuleHealthRow {
     pub criticality: f64,
     /// Repository-level AI line share (`0.0..=1.0`).
     pub ai_share: f64,
-    /// Experts meeting `expert_threshold` at `now_secs`.
+    /// Consenting experts meeting `expert_threshold` at `now_secs`.
     pub current_experts: u32,
-    /// Experts meeting `expert_threshold` at `period_start` (derived from `signals` + `module_churn`).
+    /// Consenting experts meeting `expert_threshold` at `period_start` (derived from `signals` +
+    /// `module_churn`). Uses today's consent, so a change of consent never looks like a lost expert.
     pub previous_experts: u32,
 }
 
-fn allowed_team_members(viewer: &ViewerContext) -> Option<BTreeSet<String>> {
+/// Whether `member_id` is one of the people `viewer` may see team aggregates about.
+fn in_team_scope(viewer: &ViewerContext, member_id: &str) -> bool {
     match viewer.role {
-        MemberRole::Admin => None, // org-wide
+        MemberRole::Admin => true, // org-wide
         MemberRole::Lead => {
-            let mut set = viewer.team_member_ids.clone();
-            set.insert(viewer.member_id.clone());
-            Some(set)
+            viewer.member_id == member_id || viewer.team_member_ids.contains(member_id)
         }
-        MemberRole::Member => Some(BTreeSet::new()),
+        MemberRole::Member => false,
     }
 }
 
 impl SqliteStore {
     /// Return aggregate-only team health rows for `repo_id` comparing expert counts at
     /// `period_start` against current `comprehension_scores` (`now_secs`).
+    ///
+    /// Only members who consented to at least [`VisibilityLevel::Lead`] are counted, the viewer
+    /// included: on a small team even a bare count can point at one person. The policy's own
+    /// visibility level doesn't matter here, because no individual is shown.
     ///
     /// # Errors
     ///
@@ -74,21 +79,15 @@ impl SqliteStore {
                 value: viewer.role.as_str().to_string(),
             });
         }
-        let scope_members = allowed_team_members(viewer);
+        let counted_members = self.counted_team_members(viewer).await?;
         let modules: Vec<ModuleAggregateStats> =
             self.list_module_aggregate_stats(repo_id, scoring.expert_threshold).await?;
 
         let current_by_module = self
-            .scoped_current_expert_counts(repo_id, scoring.expert_threshold, scope_members.as_ref())
+            .scoped_current_expert_counts(repo_id, scoring.expert_threshold, &counted_members)
             .await?;
         let previous_by_module = self
-            .scoped_period_expert_counts(
-                repo_id,
-                &modules,
-                scoring,
-                period_start,
-                scope_members.as_ref(),
-            )
+            .scoped_period_expert_counts(repo_id, &modules, scoring, period_start, &counted_members)
             .await?;
 
         let rows = modules
@@ -113,11 +112,32 @@ impl SqliteStore {
         Ok(rows)
     }
 
+    /// Members whose expertise may be counted for `viewer`: in the viewer's scope and consenting to
+    /// `lead` visibility or wider.
+    async fn counted_team_members(
+        &self,
+        viewer: &ViewerContext,
+    ) -> Result<BTreeSet<String>, StoreError> {
+        let rows =
+            sqlx::query("SELECT id, consent_json FROM members").fetch_all(self.pool()).await?;
+        let mut counted = BTreeSet::new();
+        for row in rows {
+            let member_id: String = row.try_get("id")?;
+            let consent_json: String = row.try_get("consent_json")?;
+            let consent: MemberConsent = serde_json::from_str(&consent_json)?;
+            if consent.max_visibility >= VisibilityLevel::Lead && in_team_scope(viewer, &member_id)
+            {
+                counted.insert(member_id);
+            }
+        }
+        Ok(counted)
+    }
+
     async fn scoped_current_expert_counts(
         &self,
         repo_id: &str,
         expert_threshold: f64,
-        scope_members: Option<&BTreeSet<String>>,
+        counted_members: &BTreeSet<String>,
     ) -> Result<BTreeMap<String, u32>, StoreError> {
         let rows = sqlx::query(
             "SELECT cs.module_id, cs.member_id, cs.score
@@ -132,9 +152,7 @@ impl SqliteStore {
         let mut counts: BTreeMap<String, u32> = BTreeMap::new();
         for row in rows {
             let member_id: String = row.try_get("member_id")?;
-            if let Some(allowed) = scope_members
-                && !allowed.contains(&member_id)
-            {
+            if !counted_members.contains(&member_id) {
                 continue;
             }
             let s: f64 = row.try_get("score")?;
@@ -152,7 +170,7 @@ impl SqliteStore {
         modules: &[ModuleAggregateStats],
         scoring: &ScoringConfig,
         period_start: i64,
-        scope_members: Option<&BTreeSet<String>>,
+        counted_members: &BTreeSet<String>,
     ) -> Result<BTreeMap<String, u32>, StoreError> {
         let line_counts: BTreeMap<&str, u64> =
             modules.iter().map(|m| (m.module_id.as_str(), m.line_count.max(1))).collect();
@@ -204,9 +222,7 @@ impl SqliteStore {
         let mut modules_with_signals: BTreeSet<String> = BTreeSet::new();
         for row in &signal_rows {
             let sig = signal_from_row(row)?;
-            if let Some(allowed) = scope_members
-                && !allowed.contains(&sig.member_id)
-            {
+            if !counted_members.contains(&sig.member_id) {
                 continue;
             }
             let Some(quality) = sig.quality else { continue };
