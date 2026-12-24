@@ -2,7 +2,7 @@
   "name": "fogline",
   "displayName": "Fogline",
   "description": "Offline fog-of-war gutter indicators and 2-minute module briefs powered by fogline-wasm.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "fogline",
   "license": "Apache-2.0",
   "repository": {

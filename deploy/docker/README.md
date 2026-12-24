@@ -13,13 +13,13 @@ Container image and air-gapped Compose files for self-hosted Fogline. For the fu
 From the repository root:
 
 ```bash
-docker build -f deploy/docker/Dockerfile -t fogline:0.1.0 .
+docker build -f deploy/docker/Dockerfile -t fogline:0.2.0 .
 ```
 
 For air-gapped builds with a pre-vendored Cargo cache (`cargo vendor` + `.cargo/config.toml`):
 
 ```bash
-docker build -f deploy/docker/Dockerfile --build-arg CARGO_OFFLINE=--offline -t fogline:0.1.0 .
+docker build -f deploy/docker/Dockerfile --build-arg CARGO_OFFLINE=--offline -t fogline:0.2.0 .
 ```
 
 ## Run the air-gapped Compose stack

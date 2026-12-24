@@ -39,9 +39,9 @@ The Helm chart (`deploy/helm/fogline/`) deploys:
 Fogline does not publish a container image yet, so build it from source and push it to your registry:
 
 ```bash
-docker build -f deploy/docker/Dockerfile -t fogline:0.1.0 .
-docker tag fogline:0.1.0 <your-registry>/fogline:0.1.0
-docker push <your-registry>/fogline:0.1.0
+docker build -f deploy/docker/Dockerfile -t fogline:0.2.0 .
+docker tag fogline:0.2.0 <your-registry>/fogline:0.2.0
+docker push <your-registry>/fogline:0.2.0
 ```
 
 ### Air-gapped cluster (offline transfer)
@@ -50,10 +50,10 @@ On a connected workstation:
 
 ```bash
 # Build the Fogline image, pull Ollama, and save both as tarballs.
-docker build -f deploy/docker/Dockerfile -t fogline:0.1.0 .
+docker build -f deploy/docker/Dockerfile -t fogline:0.2.0 .
 docker pull ollama/ollama:0.5.7
 
-docker save fogline:0.1.0 -o fogline-0.1.0.tar
+docker save fogline:0.2.0 -o fogline-0.2.0.tar
 docker save ollama/ollama:0.5.7 -o ollama-0.5.7.tar
 
 # Package the Helm chart for offline transfer.
@@ -63,9 +63,9 @@ helm package deploy/helm/fogline -d ./dist
 Move the tarballs and chart archive across your air-gap boundary, then load and push to your internal registry:
 
 ```bash
-docker load -i fogline-0.1.0.tar
-docker tag fogline:0.1.0 registry.internal/fogline:0.1.0
-docker push registry.internal/fogline:0.1.0
+docker load -i fogline-0.2.0.tar
+docker tag fogline:0.2.0 registry.internal/fogline:0.2.0
+docker push registry.internal/fogline:0.2.0
 
 docker load -i ollama-0.5.7.tar
 docker tag ollama/ollama:0.5.7 registry.internal/ollama/ollama:0.5.7
@@ -109,7 +109,7 @@ helm install fogline ./deploy/helm/fogline \
 ### Option B: Air-gapped install with local Ollama sidecar
 
 ```bash
-helm install fogline ./dist/fogline-0.1.0.tgz \
+helm install fogline ./dist/fogline-0.2.0.tgz \
   --namespace fogline \
   -f ./deploy/helm/fogline/values.yaml \
   -f ./deploy/helm/fogline/values-airgapped.yaml \
@@ -152,7 +152,7 @@ networkPolicy:
 ```
 
 ```bash
-helm install fogline ./dist/fogline-0.1.0.tgz \
+helm install fogline ./dist/fogline-0.2.0.tgz \
   --namespace fogline \
   -f ./deploy/helm/fogline/values.yaml \
   -f ./deploy/helm/fogline/values-airgapped.yaml \

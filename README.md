@@ -57,20 +57,20 @@ Install Fogline, then scan any git repository you have checked out.
   <img src="docs/assets/quickstart.gif" alt="Fogline 0.1.0 demo: fogline scan and fogline map" width="100%">
 </p>
 
-**1. Install.** Download the binary for your platform from the [v0.1.0 release](https://github.com/MafdyADaoud/fogline/releases/tag/v0.1.0) and check it:
+**1. Install.** Download the binary for your platform from the [v0.2.0 release](https://github.com/MafdyADaoud/fogline/releases/tag/v0.2.0) and check it:
 
 ```bash
 # Linux (static binary; on Arm use aarch64-unknown-linux-musl)
 target=x86_64-unknown-linux-musl
 # macOS: target=aarch64-apple-darwin (Apple silicon) or x86_64-apple-darwin (Intel)
-base=https://github.com/MafdyADaoud/fogline/releases/download/v0.1.0
-curl -fsSLO "$base/fogline-v0.1.0-$target.tar.gz"
+base=https://github.com/MafdyADaoud/fogline/releases/download/v0.2.0
+curl -fsSLO "$base/fogline-v0.2.0-$target.tar.gz"
 curl -fsSLO "$base/SHA256SUMS.txt"
 shasum -a 256 --check --ignore-missing SHA256SUMS.txt
-tar xzf "fogline-v0.1.0-$target.tar.gz" && sudo mv fogline /usr/local/bin/
+tar xzf "fogline-v0.2.0-$target.tar.gz" && sudo mv fogline /usr/local/bin/
 ```
 
-On Windows, download `fogline-v0.1.0-x86_64-pc-windows-msvc.zip` from the same page, unzip it and put `fogline.exe` on your `PATH`.
+On Windows, download `fogline-v0.2.0-x86_64-pc-windows-msvc.zip` from the same page, unzip it and put `fogline.exe` on your `PATH`.
 
 Or build it with Cargo (Rust 1.95 or newer; compiling takes a few minutes):
 
@@ -111,14 +111,14 @@ No verified experts yet. History can't prove understanding on its own; explain-b
 Next: run `fogline map . --months 0` to see this as a fog-of-war map.
 ```
 
-The "No verified experts yet" line is expected on a first scan. Commits alone are weak evidence of understanding, so **Best score** shows how close each module is to having an expert (0.60), without naming anyone. Reviews, explain-backs and teach-backs (Phase 2) are what turn the fog into clear ground. Scan results stay on your machine in `.fogline/fogline.db`, which Fogline keeps out of git.
+The "No verified experts yet" line is expected on a first scan. Commits alone are weak evidence of understanding, so **Best score** shows how close each module is to having an expert (0.60), without naming anyone. Reviews, explain-backs (`fogline check`) and teach-backs are what turn the fog into clear ground. Scan results stay on your machine in `.fogline/fogline.db`, which Fogline keeps out of git.
 
 <details>
 <summary><b>Check the signature</b></summary>
 
 <br>
 
-Every release file is signed with keyless [Cosign](https://docs.sigstore.dev/) and has a GitHub build attestation. A CycloneDX SBOM (`fogline-v0.1.0-sbom.cdx.json`) ships with each release.
+Every release file is signed with keyless [Cosign](https://docs.sigstore.dev/) and has a GitHub build attestation. A CycloneDX SBOM (`fogline-v0.2.0-sbom.cdx.json`) ships with each release.
 
 ```bash
 cosign verify-blob SHA256SUMS.txt \
@@ -126,7 +126,7 @@ cosign verify-blob SHA256SUMS.txt \
   --certificate-identity-regexp '^https://github.com/MafdyADaoud/fogline/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-gh attestation verify "fogline-v0.1.0-$target.tar.gz" --repo MafdyADaoud/fogline
+gh attestation verify "fogline-v0.2.0-$target.tar.gz" --repo MafdyADaoud/fogline
 ```
 
 </details>
@@ -248,7 +248,7 @@ A team's **Understanding Coverage** is the share of critical modules with at lea
 Fogline speaks the [Model Context Protocol](https://modelcontextprotocol.io), so your coding agent can ask *before* it rewrites something nobody understands.
 
 ```bash
-# Claude Code (planned, task P3-06)
+# Claude Code, run inside the repository after `fogline scan`
 claude mcp add fogline -- fogline mcp
 ```
 
@@ -354,9 +354,9 @@ timeline
 - [x] `fogline scan` with Git AI notes and trailer attribution
 - [x] Fog-of-war map (`fogline map`, static HTML)
 - [x] Team policy in `.fogline.yml` (`fogline policy validate|explain`)
-- [x] Prebuilt, signed binaries (v0.1.0)
-- [ ] PR briefings and private self-checks (GitHub)
-- [ ] MCP server
+- [x] Prebuilt, signed binaries (since v0.1.0)
+- [x] PR briefings, private self-checks and merge gates (`fogline brief`, `check`, `gate`)
+- [x] MCP server (`fogline mcp`)
 - [ ] Interactive map UI
 
 See [ROADMAP.md](ROADMAP.md) for every task and its acceptance criteria.

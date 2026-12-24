@@ -4,6 +4,16 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-24
+
+Fogline now covers pull requests, AI agents and self-hosting: briefings, private self-checks and merge gates, an MCP server, agent hooks, editor and Backstage plugins, and adapters for GitLab, Azure DevOps and Bitbucket.
+
+**Before you upgrade:**
+
+- Shared views count only members who consented to `lead` visibility or wider, and consent is `private` by default. Expert counts in `team_health`, the compliance report, the digest, the incident brief and the OpenTelemetry export start at zero until members run `fogline consent --set lead` or wider.
+- A digest sent from CI needs `--db <scan database>` to read consent. Without it, nobody is counted.
+- Building from source needs Rust 1.95 or later.
+
 ### Added
 
 - `fogline-git`: resolve commit author names and emails through `.mailmap` (`gix`'s `mailmap` feature), merging aliases so one developer's multiple emails share identity and don't fade their own earlier evidence (#83).
@@ -27,6 +37,8 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 - `fogline-store`, `fogline`: PagerDuty REST API v2 and Opsgenie Alert API v2 (US/EU) incident integrations (`fogline incident sync`, `fogline incident webhook-verify`) with HTTPS validation, 512 KiB response cap, credential redaction, `FOGLINE_AIRGAPPED` refusal, constant-time HMAC-SHA256 webhook verification (including multi-signature PagerDuty rotation), normalized `CriticalityInputs.incidents` updates from every incident in the window (`0005_module_incidents.sql`), idempotent `incident_fix` signals credited only to the member the provider records as resolving the incident, without storing raw descriptions, and the strictly aggregate-only on-call readiness brief (`fogline incident brief` in `text`, `markdown`, and `json`) with visibility-gated team knowledge context (`P5-05`, #45).
 - `fogline`, `apps/backstage`, `apps/jetbrains`: OpenTelemetry OTLP/HTTP JSON team metrics exporter (`fogline otel`) reusing `HttpTransport` with strict URL/TLS/`FOGLINE_AIRGAPPED` validation, 512 KiB response cap, header secret redaction, and strictly aggregate-only gauges (zero PII, `best_score`, answers, snippets, or audit logs); zero-runtime-dependency Backstage plugin (`@fogline/backstage-plugin`) supporting `.fogline/ide-snapshot.json` (stripping `my_signals`) and OTLP JSON payloads with segment-boundary module filtering and HTML-escaped card rendering; and offline JetBrains IntelliJ Platform 2.x plugin (`apps/jetbrains/`) with pure Kotlin Formulas 1–6 parity driven strictly by `snapshot.scoring_config`, SVG gutter markers, session-throttled/mutable 2-minute briefs, and argv-safe `GeneralCommandLine` scan execution (`P5-06`, #46).
 - `fogline`, `fogline-store`: `fogline consent` shows who may see your scores, and `--set private|lead|team|public` changes your own choice. It works only for the repository's `git config user.email`, keeps the choice across re-scans, and writes each change to `audit_log` (#82, #28).
+- `fogline-platforms`: GitLab (`GitLabAppAdapter`, `GitLabActionAdapter`, `verify_gitlab_webhook_token`) and Azure DevOps (`AzureDevOpsAppAdapter`, `AzureDevOpsActionAdapter`, `verify_azure_devops_webhook_secret`) adapters supporting both cloud (`gitlab.com`, `dev.azure.com`) and self-managed/on-prem servers, sharing `ActionEgressGuard` and local git/HTTP security helpers with GitHub, plus a shared cross-platform parity test suite (#29).
+- `fogline-mcp`, `fogline-store`, `fogline`: MCP `2025-03-26` server v1 (`fogline mcp`) over line-delimited stdio (Claude Code) and Streamable HTTP with `HS256` OAuth bearer JWT authentication and RFC 9728 protected-resource metadata, exposing `who_understands`, `module_brief`, `coverage_risk`, `my_learning_path`, and `search_knowledge`, resources (`fogline://module/{id}`, `fogline://policy/resolved?path=...`), prompts (`review-with-fogline`, `onboard-me`), and encrypted `knowledge` storage (`0004_knowledge.sql`) with visibility intersection checks (#30).
 
 ### Changed
 
@@ -45,8 +57,6 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 - `fogline-platforms`: the Bitbucket Data Center adapter reads pull request diffs from the `.diff` endpoint with `src://`/`dst://` paths, and accepts the empty reply to a build status (#38).
 - `fogline-llm`: a reply that isn't valid JSON or breaks the schema is asked for once more instead of failing the command straight away, and replies that can't be parsed now count towards the monthly budget (#17).
 - `fogline scan` no longer overwrites self-check scores: it reads back graded signals that git history can't rebuild and scores them with the same time and change decay, and the self-check recompute now applies change decay from a new `module_churn` table (`0003_module_churn.sql`) instead of ignoring it, so both compute the same score for the same evidence.
-- `fogline-platforms`: GitLab (`GitLabAppAdapter`, `GitLabActionAdapter`, `verify_gitlab_webhook_token`) and Azure DevOps (`AzureDevOpsAppAdapter`, `AzureDevOpsActionAdapter`, `verify_azure_devops_webhook_secret`) adapters supporting both cloud (`gitlab.com`, `dev.azure.com`) and self-managed/on-prem servers, sharing `ActionEgressGuard` and local git/HTTP security helpers with GitHub, plus a shared cross-platform parity test suite (#29).
-- `fogline-mcp`, `fogline-store`, `fogline`: MCP `2025-03-26` server v1 (`fogline mcp`) over line-delimited stdio (Claude Code) and Streamable HTTP with `HS256` OAuth bearer JWT authentication and RFC 9728 protected-resource metadata, exposing `who_understands`, `module_brief`, `coverage_risk`, `my_learning_path`, and `search_knowledge`, resources (`fogline://module/{id}`, `fogline://policy/resolved?path=...`), prompts (`review-with-fogline`, `onboard-me`), and encrypted `knowledge` storage (`0004_knowledge.sql`) with visibility intersection checks (#30).
 - `fogline-git`: map Git AI note ranges onto diff hunks' added new-file line ranges instead of clamping whole-file note counts to `lines_added`, adding `NoteAdapter::parse_ranges` with AI precedence on overlapping ranges so small human edits to large AI-annotated files are no longer credited to AI (#53).
 
 ## [0.1.0] - 2026-12-16
@@ -85,5 +95,6 @@ First public pre-release: the local CLI (`fogline scan`, `fogline map`, `fogline
 
 - Change decay no longer counts a member's own later commits against their earlier evidence, so steady contributors aren't scored below one-commit authors (#75).
 
-[Unreleased]: https://github.com/MafdyADaoud/fogline/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/MafdyADaoud/fogline/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/MafdyADaoud/fogline/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/MafdyADaoud/fogline/releases/tag/v0.1.0

@@ -610,7 +610,7 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "fogline"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "fogline-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proptest",
  "schemars",
@@ -646,7 +646,7 @@ dependencies = [
 
 [[package]]
 name = "fogline-git"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fogline-core",
  "gix",
@@ -657,7 +657,7 @@ dependencies = [
 
 [[package]]
 name = "fogline-llm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fogline-core",
  "hex",
@@ -672,7 +672,7 @@ dependencies = [
 
 [[package]]
 name = "fogline-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -698,7 +698,7 @@ dependencies = [
 
 [[package]]
 name = "fogline-parse"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fogline-core",
  "serde",
@@ -716,7 +716,7 @@ dependencies = [
 
 [[package]]
 name = "fogline-platforms"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "fogline-core",
@@ -733,7 +733,7 @@ dependencies = [
 
 [[package]]
 name = "fogline-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "fogline-core",
@@ -748,7 +748,7 @@ dependencies = [
 
 [[package]]
 name = "fogline-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fogline-core",
  "serde",
