@@ -1916,6 +1916,66 @@ fn incident_webhook_verify_and_airgap_sync() {
 }
 
 #[test]
+fn digest_counts_an_expert_only_after_they_consent() {
+    use fogline_store::SignalRecord;
+
+    let (repo, db) = seed_two_member_profile_repo();
+    let p = &repo.path;
+    fs::write(
+        p.join(".fogline.yml"),
+        "version: 1\nscoring:\n  critical_paths_add: [\"src/pay/**\"]\n",
+    )
+    .expect("policy");
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_secs();
+    let now = i64::try_from(now).expect("fits");
+    let module_id = scanned_module_id(p, "src/pay");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+    rt.block_on(async {
+        let store = SqliteStore::open_path(&db).await.expect("open db");
+        for i in 0..5 {
+            store
+                .record_signal(&SignalRecord {
+                    id: format!("sig:alice:digest:{i}"),
+                    member_id: "member:alice@example.com".into(),
+                    module_id: module_id.clone(),
+                    kind: SignalKind::ExplainBack,
+                    quality: Some(1.0),
+                    occurred_at: now - i * 60,
+                    source_ref: format!("selfcheck:digest{i}:src/pay"),
+                    evidence_json: "{}".into(),
+                })
+                .await
+                .expect("signal");
+        }
+    });
+
+    let digest = || {
+        let out = Command::new(fogline_bin())
+            .arg("digest")
+            .arg(p)
+            .args(["--months", "0", "--channel", "slack", "--dry-run", "--force"])
+            .output()
+            .expect("run digest");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let before = digest();
+    assert!(before.contains("`src/pay` — experts 0/2"), "{before}");
+    assert!(before.contains("fogline consent"), "the digest says who is counted: {before}");
+
+    // The scan on Alice's own machine still counts her.
+    let scan = Command::new(fogline_bin()).arg("scan").arg(p).args(["--months", "0"]).output();
+    let scan = String::from_utf8_lossy(&scan.expect("scan").stdout).into_owned();
+    assert!(scan.lines().any(|l| l.contains("src/pay") && l.contains("1/2")), "{scan}");
+
+    run_git(p, &["config", "user.email", "alice@example.com"]);
+    assert!(consent_cmd(p, &["--set", "lead"]).status.success());
+    let after = digest();
+    assert!(after.contains("`src/pay` — experts 1/2"), "{after}");
+    assert!(!after.to_lowercase().contains("alice"), "{after}");
+}
+
+#[test]
 fn digest_is_refused_in_airgapped_mode_without_printing_the_webhook() {
     let repo = materialize_fixture("single-expert-critical");
     let digest = |extra: &[&str]| {

@@ -36,6 +36,32 @@ impl SqliteStore {
         Ok(countable)
     }
 
+    /// Lowercased emails of the people [`Self::countable_member_ids`] allows, for figures computed
+    /// straight from git history.
+    ///
+    /// One person can have two rows whose emails differ only in case. They are left out unless
+    /// every row consents.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if the query fails or stored consent JSON is invalid.
+    pub async fn countable_member_emails(&self) -> Result<BTreeSet<String>, StoreError> {
+        let countable = self.countable_member_ids().await?;
+        let rows = sqlx::query("SELECT id, email FROM members").fetch_all(self.pool()).await?;
+        let mut consenting = BTreeSet::new();
+        let mut others = BTreeSet::new();
+        for row in rows {
+            let id: String = row.try_get("id")?;
+            let email = row.try_get::<String, _>("email")?.to_lowercase();
+            if countable.contains(&id) {
+                consenting.insert(email)
+            } else {
+                others.insert(email)
+            };
+        }
+        Ok(consenting.difference(&others).cloned().collect())
+    }
+
     /// Current experts per module of `repo_id`, counting only `counted_members`. Modules with
     /// none are absent.
     pub(crate) async fn expert_counts_among(

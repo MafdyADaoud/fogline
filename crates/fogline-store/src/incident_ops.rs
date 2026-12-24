@@ -32,7 +32,8 @@ pub struct ModuleIncidentStats {
     pub criticality_inputs_json: String,
     /// Repository-level AI line share (`0.0..=1.0`; `0.0` when no commits are stored).
     pub ai_share: f64,
-    /// Number of members with comprehension score `>= expert_threshold`.
+    /// Number of members with comprehension score `>= expert_threshold` who consented to `lead`
+    /// visibility or wider.
     pub experts: u32,
     /// Number of incidents matched to this module at or after `since_secs`, whether or not
     /// anyone was credited with fixing them.
@@ -173,18 +174,16 @@ impl SqliteStore {
     ) -> Result<Vec<ModuleIncidentStats>, StoreError> {
         let ai_share = self.incident_repo_ai_share(repo_id).await?;
 
+        let countable = self.countable_member_ids().await?;
+        let expert_counts = self.expert_counts_among(repo_id, expert_threshold, &countable).await?;
+
         let module_rows = sqlx::query(
             "SELECT mo.id, mo.root_path, mo.name, mo.language, mo.line_count,
-                    mo.criticality, mo.criticality_inputs_json,
-                    COUNT(CASE WHEN cs.score >= ? THEN 1 END) AS experts
+                    mo.criticality, mo.criticality_inputs_json
              FROM modules mo
-             LEFT JOIN comprehension_scores cs ON cs.module_id = mo.id
              WHERE mo.repo_id = ?
-             GROUP BY mo.id, mo.root_path, mo.name, mo.language, mo.line_count,
-                      mo.criticality, mo.criticality_inputs_json
              ORDER BY mo.root_path ASC",
         )
-        .bind(expert_threshold)
         .bind(repo_id)
         .fetch_all(self.pool())
         .await?;
@@ -218,8 +217,8 @@ impl SqliteStore {
         let mut stats = Vec::with_capacity(module_rows.len());
         for row in module_rows {
             let module_id: String = row.try_get("id")?;
+            let experts = expert_counts.get(&module_id).copied().unwrap_or(0);
             let line_raw: i64 = row.try_get("line_count")?;
-            let experts_raw: i64 = row.try_get("experts")?;
             let (incident_count_window, last_incident_at) =
                 incidents_by_module.get(&module_id).copied().unwrap_or((0, None));
             stats.push(ModuleIncidentStats {
@@ -234,10 +233,7 @@ impl SqliteStore {
                 criticality: row.try_get("criticality")?,
                 criticality_inputs_json: row.try_get("criticality_inputs_json")?,
                 ai_share,
-                experts: u32::try_from(experts_raw).map_err(|_| StoreError::InvalidValue {
-                    field: "experts",
-                    value: experts_raw.to_string(),
-                })?,
+                experts,
                 incident_count_window,
                 last_incident_at,
             });
@@ -417,6 +413,18 @@ mod tests {
             )
             .await
             .expect("record incidents");
+
+        // Alice is an expert, but nobody is counted without their consent.
+        let hidden = store.list_module_incident_stats("repo:demo", 0, 0.6).await.expect("stats");
+        assert!(hidden.iter().all(|m| m.experts == 0), "{hidden:?}");
+        store
+            .change_own_visibility_consent(
+                "member:alice",
+                fogline_core::VisibilityLevel::Lead,
+                1_700_000_000,
+            )
+            .await
+            .expect("alice consents");
 
         let stats = store
             .list_module_incident_stats("repo:demo", 1_700_000_000, 0.6)
