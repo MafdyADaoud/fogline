@@ -1,12 +1,12 @@
 {
   "name": "@fogline/backstage-plugin",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Aggregate-only Fogline comprehension health card for Backstage entities.",
   "license": "Apache-2.0",
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "https://github.com/MafdyADaoud/fogline"
+    "url": "https://github.com/fogline-dev/fogline"
   },
   "engines": {
     "node": ">=22.6"
