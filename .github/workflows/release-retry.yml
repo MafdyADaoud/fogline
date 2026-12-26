@@ -1,0 +1,40 @@
+name: Release retry
+
+# GitHub cancels a job after about 15 minutes when it has no free runner for it, which often
+# happens with Arm64 Macs. This re-runs a release whose only unsuccessful jobs never started.
+# A job that ran and failed is never re-run, so a half-finished publish stays as it is.
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    name: Re-run jobs that got no runner
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 8
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # re-run the jobs
+      checks: read # read why a job was cancelled
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          CHECKS: repos/${{ github.repository }}/check-runs
+        run: |
+          jobs=$(gh api "$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .id')
+          if [ -z "$jobs" ]; then echo "No unsuccessful jobs."; exit 0; fi
+          for job in $jobs; do
+            reasons=$(gh api "$CHECKS/$job/annotations" --jq '.[].message')
+            if [[ "$reasons" != *"was not acquired by Runner"* ]]; then
+              echo "Job $job failed for another reason, so nothing is re-run."
+              exit 0
+            fi
+          done
+          gh api -X POST "$RUN/rerun-failed-jobs"
+          echo "Re-ran attempt $ATTEMPT: GitHub had no runner for it." | tee -a "$GITHUB_STEP_SUMMARY"

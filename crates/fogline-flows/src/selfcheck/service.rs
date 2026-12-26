@@ -3,7 +3,6 @@
 
 use std::fmt;
 
-use anyhow::{Context, Result};
 use fogline_core::{Policy, Signal, SignalKind, evidence_with_config, score};
 use fogline_llm::{
     AnswerGradingInput, LlmCache, LlmProvider, LlmService, SelfCheckQuestion,
@@ -15,6 +14,8 @@ use fogline_store::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+use crate::error::{FlowError, ResultExt as _, error_chain};
 
 use super::token::{
     LinkSigningKey, TokenError, build_self_check_url, issue_one_time_token, random_hex,
@@ -35,7 +36,7 @@ pub enum SelfCheckError {
     /// Submitted answer array failed validation.
     InvalidSubmission(String),
     /// Internal storage or LLM error.
-    Internal(anyhow::Error),
+    Internal(FlowError),
 }
 
 impl fmt::Display for SelfCheckError {
@@ -47,7 +48,7 @@ impl fmt::Display for SelfCheckError {
                 f.write_str("this one-time self-check link was already used or has expired")
             }
             Self::InvalidSubmission(msg) => write!(f, "invalid submission: {msg}"),
-            Self::Internal(err) => write!(f, "internal error: {err:#}"),
+            Self::Internal(err) => write!(f, "internal error: {}", error_chain(err)),
         }
     }
 }
@@ -87,14 +88,12 @@ pub struct IssuedSelfCheck {
     /// Signed one-time link URL.
     pub url: String,
     /// Raw signed token (for CLI/tests).
-    #[allow(dead_code)]
     pub token: String,
     /// Expiry Unix timestamp (seconds).
     pub expires_at: i64,
     /// Number of generated questions.
     pub question_count: usize,
     /// Policy language (`en`, `ar`, ...).
-    #[allow(dead_code)]
     pub language: String,
 }
 
@@ -130,7 +129,6 @@ pub struct QuestionFeedback {
 #[derive(Debug, Clone)]
 pub struct SubmittedSelfCheckResult {
     /// Session ID.
-    #[allow(dead_code)]
     pub self_check_id: String,
     /// Mean normalized grade in `0.0..=1.0`.
     pub grade: f64,
@@ -154,7 +152,7 @@ pub async fn create_self_check_session<L, C>(
     policy: &Policy,
     signing_key: &LinkSigningKey,
     req: &CreateSelfCheckRequest,
-) -> Result<IssuedSelfCheck>
+) -> Result<IssuedSelfCheck, FlowError>
 where
     L: LlmProvider,
     C: LlmCache,
@@ -359,8 +357,14 @@ fn verify_token_err(
     })
 }
 
+/// Record one `explain_back` signal per module and recompute the member's scores, with the same
+/// time and change decay as `fogline scan`.
+///
+/// # Errors
+///
+/// Returns an error if a store read or write fails.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn record_signals_and_recompute(
+pub async fn record_signals_and_recompute(
     store: &SqliteStore,
     policy: &Policy,
     self_check_id: &str,
@@ -370,7 +374,7 @@ pub(super) async fn record_signals_and_recompute(
     question_count: usize,
     mean_grade: f64,
     now_secs: i64,
-) -> Result<Vec<(String, f64)>> {
+) -> Result<Vec<(String, f64)>, FlowError> {
     let mut updated = Vec::new();
     for module_id in module_ids {
         // Metadata-only evidence: never stores answers, diffs, or source code.

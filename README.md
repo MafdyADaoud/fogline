@@ -374,6 +374,7 @@ graph TD
     CLI[fogline<br/>the CLI] --> CORE[fogline-core<br/>pure scoring, no I/O]
     MCP[fogline-mcp] --> CORE
     WASM[fogline-wasm] --> CORE
+    CLI --> FLOWS[fogline-flows<br/>briefings, gates, self-checks]
     CLI --> GIT[fogline-git] & PARSE[fogline-parse] & STORE[fogline-store] & LLM[fogline-llm] & PLAT[fogline-platforms]
     MCP --> STORE
 ```
@@ -389,6 +390,7 @@ fogline/
 │   ├── fogline-parse/       # tree-sitter: modules, symbols, fan-in
 │   ├── fogline-llm/         # provider-agnostic LLM layer with budget guard
 │   ├── fogline-platforms/   # GitHub, GitLab, Bitbucket, Azure DevOps
+│   ├── fogline-flows/       # PR briefings, merge gates and self-checks
 │   ├── fogline-store/       # SQLite (local) and Postgres (hosted)
 │   ├── fogline-mcp/         # Model Context Protocol server
 │   ├── fogline-cli/         # the `fogline` crate and binary

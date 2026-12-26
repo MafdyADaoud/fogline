@@ -36,16 +36,19 @@ jobs:
             archive: tar.gz
             bin: fogline
             native: true
-          - os: macos-latest
+          # Both Mac builds use the Intel runners: GitHub often has no Arm64 Mac free and cancels
+          # the job after 15 minutes. Apple's toolchain builds for both chips on either one, and
+          # the install test below runs the Arm64 binary on an Arm64 Mac.
+          - os: macos-15-intel
             target: aarch64-apple-darwin
             archive: tar.gz
             bin: fogline
-            native: true
-          - os: macos-latest
+            native: false
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             archive: tar.gz
             bin: fogline
-            native: false
+            native: true
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             archive: zip

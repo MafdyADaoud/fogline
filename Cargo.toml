@@ -16,6 +16,7 @@ categories = ["development-tools", "command-line-utilities"]
 
 [workspace.dependencies]
 fogline-core = { path = "crates/fogline-core", version = "0.2.1" }
+fogline-flows = { path = "crates/fogline-flows", version = "0.2.1" }
 fogline-git = { path = "crates/fogline-git", version = "0.2.1" }
 fogline-llm = { path = "crates/fogline-llm", version = "0.2.1" }
 fogline-mcp = { path = "crates/fogline-mcp", version = "0.2.1" }

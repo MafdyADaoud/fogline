@@ -3,17 +3,21 @@
 mod action;
 mod api;
 mod app;
+mod login;
 mod webhook;
 
 pub use action::{ActionEgressGuard, GitHubActionAdapter, GitHubActionConfig};
 pub use app::{GitHubAppAdapter, GitHubAppConfig};
+pub use login::{GitHubAppCredentials, InstallationToken, create_installation_token};
 pub use webhook::verify_webhook_signature;
+
+use serde::Serialize;
 
 /// Default GitHub REST API base URL.
 pub const DEFAULT_API_BASE_URL: &str = "https://api.github.com";
 
 /// Least-privilege permission set required by the Fogline GitHub App (per `docs/PLAN.md` rule 7).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct GitHubAppPermissions {
     /// Repository file contents permission (`"read"`).
     pub contents: &'static str,
