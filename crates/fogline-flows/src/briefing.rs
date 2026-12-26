@@ -10,12 +10,11 @@ use fogline_core::Policy;
 use fogline_llm::{
     LlmCache, LlmProvider, LlmService, PrBriefingInput, PrBriefingOutput, TicketContext,
 };
-use fogline_parse::ModuleInfo;
 use fogline_platforms::{ChangedFile, CodePlatform, PullRequest, PullRequestRef};
 
 use crate::error::{FlowError, ResultExt as _};
-use crate::modules::scan_repo_modules;
-use crate::pr::{short_sha, total_changed_lines};
+use crate::modules::{module_of, scan_repo_modules};
+use crate::pr::{diff_text, short_sha, total_changed_lines};
 
 /// Hidden HTML marker embedded at the top of every briefing comment so pushes update in place.
 pub const BRIEFING_COMMENT_MARKER: &str = "<!-- fogline:briefing -->";
@@ -150,7 +149,7 @@ where
     };
 
     let touched_modules = resolve_touched_modules(options.repo_root.as_deref(), &files);
-    let diff = assemble_diff(&files, options.max_diff_chars);
+    let diff = diff_text(&files, options.max_diff_chars);
     let briefing = llm
         .pr_briefing(&PrBriefingInput {
             pr_title: pr.title.clone(),
@@ -185,57 +184,12 @@ fn resolve_touched_modules(repo_root: Option<&Path>, files: &[ChangedFile]) -> V
     let scanned = repo_root.and_then(|root| scan_repo_modules(root).ok());
     let mut touched = BTreeSet::new();
     for file in files {
-        touched.insert(map_file_to_module(&file.path, scanned.as_deref()));
+        touched.insert(module_of(&file.path, scanned.as_deref().unwrap_or_default()));
         if let Some(prev) = &file.previous_path {
-            touched.insert(map_file_to_module(prev, scanned.as_deref()));
+            touched.insert(module_of(prev, scanned.as_deref().unwrap_or_default()));
         }
     }
     touched.into_iter().collect()
-}
-
-fn map_file_to_module(rel_path: &str, modules: Option<&[ModuleInfo]>) -> String {
-    if let Some(mods) = modules {
-        if let Some(exact) = mods.iter().find(|m| m.files.iter().any(|f| f == rel_path)) {
-            return exact.root_path.clone();
-        }
-        if let Some(prefix) = mods
-            .iter()
-            .filter(|m| m.root_path != "." && rel_path.starts_with(&format!("{}/", m.root_path)))
-            .max_by_key(|m| m.root_path.len())
-        {
-            return prefix.root_path.clone();
-        }
-    }
-    rel_path.rsplit_once('/').map_or_else(|| ".".to_string(), |(dir, _)| dir.to_string())
-}
-
-fn assemble_diff(files: &[ChangedFile], max_chars: usize) -> String {
-    let mut buf = String::new();
-    for file in files {
-        let old_path = file.previous_path.as_deref().unwrap_or(&file.path);
-        let _ = writeln!(buf, "diff --git a/{old_path} b/{}", file.path);
-        match &file.patch {
-            Some(patch) => {
-                buf.push_str(patch);
-                buf.push('\n');
-            }
-            None => {
-                let _ =
-                    writeln!(buf, "({:?}; +{} -{})", file.status, file.additions, file.deletions);
-            }
-        }
-    }
-    truncate_utf8(&buf, max_chars)
-}
-
-fn truncate_utf8(input: &str, max_chars: usize) -> String {
-    if input.chars().count() <= max_chars {
-        return input.to_string();
-    }
-    let end = input.char_indices().nth(max_chars).map_or(input.len(), |(idx, _)| idx);
-    let mut out = input[..end].to_string();
-    out.push_str("\n... (diff truncated to fit briefing limit)\n");
-    out
 }
 
 /// Escape HTML comment delimiters inside untrusted/LLM text so the briefing marker appears once.

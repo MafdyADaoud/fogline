@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use fogline_git::{
     AttributionSource, LineAttribution, NoteAdapter, WalkOptions, list_tracked_files, walk_history,
-    walk_history_with_adapters,
+    walk_history_with_adapters, walk_range,
 };
 use serde_json::Value;
 
@@ -507,4 +507,59 @@ fn human_edit_of_two_lines_in_100_line_ai_file_is_not_credited_to_ai() {
         assert_eq!(c.unknown_lines, unknown);
         assert_eq!(c.ai_lines + c.human_lines + c.unknown_lines, added);
     }
+}
+
+#[test]
+fn a_range_holds_only_what_the_branch_adds() {
+    let repo = TempRepo::new("range");
+    let p = &repo.path;
+    let commit = |file: &str, message: &str| {
+        fs::write(p.join(file), "one\ntwo\n").expect("write file");
+        run_git(p, &["add", "."]);
+        run_git(p, &["commit", "--quiet", "-m", message]);
+    };
+    run_git(p, &["init", "-b", "main"]);
+    run_git(p, &["config", "user.name", "Alice"]);
+    run_git(p, &["config", "user.email", "alice@example.com"]);
+    commit("start.rs", "start");
+    run_git(p, &["checkout", "--quiet", "-b", "feature"]);
+    commit("first.rs", "first");
+    run_git(p, &["checkout", "--quiet", "main"]);
+    commit("elsewhere.rs", "someone else's work");
+    run_git(p, &["checkout", "--quiet", "feature"]);
+    run_git(p, &["merge", "--quiet", "--no-edit", "main"]);
+    commit("second.rs", "second");
+
+    let range = walk_range(p, "main", "feature").expect("walk range");
+    let mut files: Vec<_> =
+        range.iter().flat_map(|c| &c.files).map(|f| (f.path.as_str(), f.lines_added)).collect();
+    files.sort_unstable();
+    assert_eq!(files, [("first.rs", 2), ("second.rs", 2)]);
+
+    assert_eq!(walk_range(p, "feature", "main").expect("nothing new").len(), 0);
+    assert!(walk_range(p, "missing", "feature").is_err());
+    assert!(walk_range(p, "main", "missing").is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_range_does_not_need_files_whose_content_stays_the_same() {
+    let repo = TempRepo::new("partial");
+    let p = &repo.path;
+    run_git(p, &["init", "-b", "main"]);
+    run_git(p, &["config", "user.name", "Alice"]);
+    run_git(p, &["config", "user.email", "alice@example.com"]);
+    fs::write(p.join("run.sh"), "true\n").expect("write file");
+    run_git(p, &["add", "."]);
+    run_git(p, &["commit", "--quiet", "-m", "start"]);
+    run_git(p, &["update-index", "--chmod=+x", "run.sh"]);
+    run_git(p, &["commit", "--quiet", "-m", "make it a program"]);
+
+    // As in a partial clone, where only changed files are fetched.
+    let id = run_git(p, &["rev-parse", "HEAD:run.sh"]);
+    let id = id.trim();
+    fs::remove_file(p.join(".git/objects").join(&id[..2]).join(&id[2..])).expect("remove blob");
+
+    let range = walk_range(p, "HEAD~1", "HEAD").expect("walk range");
+    assert_eq!((range[0].files[0].path.as_str(), range[0].files[0].lines_added), ("run.sh", 0));
 }

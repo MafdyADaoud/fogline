@@ -8,7 +8,6 @@ mod rescan_tests;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,13 +16,12 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
-use fogline_flows::scan_repo_modules;
 use fogline_flows::selfcheck::service::{CreateSelfCheckRequest, create_self_check_session};
 use fogline_flows::selfcheck::token::{LinkSigningKey, random_hex};
+use fogline_flows::{record_touched_modules, scan_repo_modules};
 use fogline_llm::LlmService;
 use fogline_store::{
-    MemberConsent, MemberRecord, MemberRole, ModuleRecord, OrgEncryptionKey, RepoRecord,
-    SqliteStore,
+    MemberConsent, MemberRecord, MemberRole, OrgEncryptionKey, RepoRecord, SqliteStore,
 };
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -245,54 +243,9 @@ async fn seed_check_entities(
         })
         .await?;
 
-    let parsed_modules = scan_repo_modules(repo_path).unwrap_or_default();
-    let mut touched_roots = BTreeSet::new();
-    for file in changed_files {
-        let matched = parsed_modules
-            .iter()
-            .find(|m| m.files.iter().any(|f| f == file))
-            .map(|m| m.root_path.clone())
-            .or_else(|| {
-                parsed_modules
-                    .iter()
-                    .filter(|m| {
-                        m.root_path != "." && file.starts_with(&format!("{}/", m.root_path))
-                    })
-                    .max_by_key(|m| m.root_path.len())
-                    .map(|m| m.root_path.clone())
-            })
-            .unwrap_or_else(|| {
-                file.rsplit_once('/').map_or_else(|| ".".to_string(), |(d, _)| d.to_string())
-            });
-        touched_roots.insert(matched);
-    }
-
-    let mut module_ids = Vec::new();
-    let mut context_lines = Vec::new();
-    for root in touched_roots {
-        let parsed = parsed_modules.iter().find(|m| m.root_path == root);
-        let mod_name = root.rsplit('/').next().unwrap_or(&root).to_string();
-        let lang = parsed.map_or("unknown", |m| m.language.as_str()).to_string();
-        let line_count = parsed.map_or(1, |m| m.line_count.max(1));
-        let fan_in = parsed.map_or(0, |m| m.fan_in);
-        let mod_id = store
-            .upsert_module(&ModuleRecord {
-                id: format!("mod:{stored_repo_id}:{root}"),
-                repo_id: stored_repo_id.clone(),
-                root_path: root.clone(),
-                name: mod_name,
-                language: lang.clone(),
-                criticality: 0.0,
-                criticality_inputs_json: "{}".to_string(),
-                line_count,
-                fan_in,
-            })
-            .await?;
-        module_ids.push(mod_id);
-        context_lines.push(format!("{root} ({lang}, {line_count} lines)"));
-    }
-
-    Ok((stored_repo_id, member_id, module_ids, context_lines.join("\n")))
+    let modules = scan_repo_modules(repo_path).unwrap_or_default();
+    let touched = record_touched_modules(store, &stored_repo_id, &modules, changed_files).await?;
+    Ok((stored_repo_id, member_id, touched.ids, touched.context))
 }
 
 fn read_local_diff(

@@ -81,7 +81,7 @@ pub fn run_gate_command(args: &GateCliArgs) -> Result<()> {
         ai_share_override: args.ai_share,
         role_map,
         dry_run: args.dry_run,
-        now_secs: current_unix_secs(),
+        ..GateOptions::new(current_unix_secs())
     };
 
     let rt = tokio::runtime::Builder::new_current_thread()

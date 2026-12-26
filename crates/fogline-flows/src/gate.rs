@@ -1,11 +1,11 @@
 //! Merge gates: evaluate the policy, honour `/fogline bypass <reason>`, write `audit_log` and
 //! publish a check run.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use fogline_core::{GateBypassInput, GateDecision, Policy, PrGateInput, evaluate_gate};
-use fogline_git::{WalkOptions, walk_history};
+use fogline_git::{CommitStats, walk_range};
 use fogline_platforms::{
     CheckConclusion, CheckRunRequest, CheckStatus, CodePlatform, PullRequestRef,
     parse_bypass_command,
@@ -25,7 +25,12 @@ pub const GATE_CHECK_NAME: &str = "Fogline comprehension gate";
 pub struct GateOptions {
     /// Local checkout used to derive AI share from git attribution metadata.
     pub repo_root: Option<PathBuf>,
-    /// Explicit AI share override (`0.0..=1.0`) when supplied by CI or tests.
+    /// The repository's `repos.root_path` in the store, for a server whose repositories are not
+    /// named after a local path. Without it, `repo_root` is looked up.
+    pub stored_root: Option<String>,
+    /// Page linked from the check run, such as the one where the author takes the self-check.
+    pub details_url: Option<String>,
+    /// AI share (`0.0..=1.0`) to use instead of reading `repo_root`. [`pr_ai_share`] computes it.
     pub ai_share_override: Option<f64>,
     /// Trusted lowercase `login -> role` mapping (unknown logins default to `"member"`).
     pub role_map: BTreeMap<String, String>,
@@ -41,6 +46,8 @@ impl GateOptions {
     pub const fn new(now_secs: i64) -> Self {
         Self {
             repo_root: None,
+            stored_root: None,
+            details_url: None,
             ai_share_override: None,
             role_map: BTreeMap::new(),
             dry_run: false,
@@ -93,18 +100,13 @@ pub async fn run_gate_check<P: CodePlatform, S: Store>(
     let changed_files: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
     let changed_lines = total_changed_lines(&pr, &files);
     let ai_share = options.ai_share_override.map_or_else(
-        || compute_pr_ai_share(options.repo_root.as_deref(), &pr.base_sha, &pr.head_sha),
+        || {
+            let root = options.repo_root.as_deref();
+            root.and_then(|root| pr_ai_share(root, &pr.base_sha, &pr.head_sha).ok()).unwrap_or(0.0)
+        },
         |s| s.clamp(0.0, 1.0),
     );
-    // Only a self-check stored for this same repository counts; without a local checkout there
-    // is nothing to match against, so the gate stays closed.
-    let self_check_passed = match options.repo_root.as_deref().map(canonical_root_string) {
-        Some(root) => store
-            .has_completed_self_check(&root, &format!("pr:{}", pr.number))
-            .await
-            .context("failed to query self-check completion status")?,
-        None => false,
-    };
+    let self_check_passed = has_self_check(store, options, pr.number).await?;
 
     let input_without_bypass = PrGateInput {
         changed_files: changed_files.clone(),
@@ -171,7 +173,7 @@ pub async fn run_gate_check<P: CodePlatform, S: Store>(
                     conclusion: Some(conclusion),
                     title: check_title(&decision),
                     summary: check_summary(&decision, changed_lines, ai_share),
-                    details_url: None,
+                    details_url: options.details_url.clone(),
                 },
             )
             .await
@@ -180,6 +182,23 @@ pub async fn run_gate_check<P: CodePlatform, S: Store>(
     };
 
     Ok(GateOutcome { decision, conclusion, check_run_id, audit_log_ids, head_sha: pr.head_sha })
+}
+
+/// Only a self-check stored for this same repository counts; without a name or a checkout there is
+/// nothing to match against, so the gate stays closed.
+async fn has_self_check<S: Store>(
+    store: &S,
+    options: &GateOptions,
+    pull_number: u64,
+) -> Result<bool, FlowError> {
+    let local = || options.repo_root.as_deref().map(canonical_root_string);
+    let Some(root) = options.stored_root.clone().or_else(local) else {
+        return Ok(false);
+    };
+    store
+        .has_completed_self_check(&root, &format!("pr:{pull_number}"))
+        .await
+        .context("failed to query self-check completion status")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -256,32 +275,22 @@ fn canonical_root_string(path: &Path) -> String {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().into_owned()
 }
 
-fn compute_pr_ai_share(repo_root: Option<&Path>, base_sha: &str, head_sha: &str) -> f64 {
-    let Some(root) = repo_root else {
-        return 0.0;
+/// Share of the lines added between `base_sha` and `head_sha` that are attributed to AI.
+///
+/// [`run_gate_check`] treats a failure here as no AI at all, which can open a gate that depends on
+/// the AI share. A caller that can try again later should call this first and pass the result as
+/// [`GateOptions::ai_share_override`].
+///
+/// # Errors
+///
+/// Returns an error if either commit is missing from the checkout or can't be read.
+pub fn pr_ai_share(repo_root: &Path, base_sha: &str, head_sha: &str) -> Result<f64, FlowError> {
+    let commits = walk_range(repo_root, base_sha, head_sha)
+        .context("failed to read the pull request's commits")?;
+    let sum = |lines: fn(&CommitStats) -> u64| {
+        commits.iter().fold(0_u64, |total, commit| total.saturating_add(lines(commit)))
     };
-    let Ok(head_commits) =
-        walk_history(root, &WalkOptions { rev: head_sha.to_string(), since_unix_secs: None })
-    else {
-        return 0.0;
-    };
-    let base_shas: BTreeSet<String> =
-        walk_history(root, &WalkOptions { rev: base_sha.to_string(), since_unix_secs: None })
-            .map(|list| list.into_iter().map(|c| c.sha).collect())
-            .unwrap_or_default();
-
-    let mut ai = 0_u64;
-    let mut human = 0_u64;
-    let mut unknown = 0_u64;
-    for commit in head_commits {
-        if base_shas.contains(&commit.sha) || commit.files.is_empty() {
-            continue;
-        }
-        ai = ai.saturating_add(commit.ai_lines);
-        human = human.saturating_add(commit.human_lines);
-        unknown = unknown.saturating_add(commit.unknown_lines);
-    }
-    commit_ai_share(ai, human, unknown)
+    Ok(commit_ai_share(sum(|c| c.ai_lines), sum(|c| c.human_lines), sum(|c| c.unknown_lines)))
 }
 
 fn check_title(decision: &GateDecision) -> String {
@@ -310,7 +319,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use fogline_core::policy::{BypassPolicy, GateCondition, GateMode, GateRule, Preset};
-    use fogline_git::{AttributionSource, CommitStats, FileStat};
+    use fogline_git::{AttributionSource, FileStat};
     use fogline_platforms::github::{GitHubActionAdapter, GitHubActionConfig};
     use fogline_platforms::transport::{
         HttpMethod, HttpRequest, HttpResponse, HttpTransport, TransportFuture,
@@ -323,7 +332,10 @@ mod tests {
 
     use crate::simulate::simulate_policy_on_commits;
 
-    use fogline_store::SqliteStore;
+    use fogline_store::{
+        MemberConsent, MemberRecord, MemberRole, NewSelfCheck, OrgEncryptionKey, RepoRecord,
+        SelfCheckSubmission, SqliteStore,
+    };
 
     use super::*;
 
@@ -669,6 +681,118 @@ mod tests {
             assert_eq!(outcome.decision.matched_rule, sim_decision.matched_rule);
             assert_eq!(outcome.decision.triggered, sim_decision.triggered);
         }
+    }
+
+    #[tokio::test]
+    async fn a_server_finds_the_self_check_by_the_stored_name() {
+        let store = SqliteStore::open_in_memory().await.expect("open store");
+        store
+            .upsert_repo(&RepoRecord {
+                id: "r1".into(),
+                root_path: "github:1".into(),
+                name: "acme/api".into(),
+                default_branch: "main".into(),
+                deployment_mode: "github_app".into(),
+            })
+            .await
+            .expect("repo");
+        store
+            .upsert_member(&MemberRecord {
+                id: "alice".into(),
+                display_name: "alice".into(),
+                role: MemberRole::Member,
+                email: "alice@example.com".into(),
+                identities_json: "{}".into(),
+                consent: MemberConsent::default(),
+                timezone: "UTC".into(),
+                working_week_json: "[]".into(),
+            })
+            .await
+            .expect("member");
+        store
+            .create_self_check(&NewSelfCheck {
+                id: "sc1".into(),
+                repo_id: "r1".into(),
+                pr_or_session_ref: "pr:42".into(),
+                member_id: "alice".into(),
+                module_ids: Vec::new(),
+                questions_json: "[]".into(),
+                token_nonce_hash: "nonce".into(),
+                token_expires_at: 2_000,
+                created_at: 1_000,
+            })
+            .await
+            .expect("self-check");
+
+        let platform = MockPlatform {
+            pr: sample_pr(120, 0),
+            files: vec![ChangedFile {
+                path: "src/payments/charge.rs".into(),
+                previous_path: None,
+                status: fogline_platforms::FileChangeStatus::Modified,
+                additions: 120,
+                deletions: 0,
+                patch: None,
+            }],
+            comments: Vec::new(),
+            published: Arc::default(),
+        };
+        let policy = sample_policy(GateMode::HardBlock);
+        let pr_ref = PullRequestRef { repo: RepoRef::parse("acme/api").expect("repo"), number: 42 };
+        let page = Some("https://fogline.example/check".to_string());
+        let conclusion = async |stored_root: &str| {
+            let options = GateOptions {
+                stored_root: Some(stored_root.to_string()),
+                details_url: page.clone(),
+                ..GateOptions::new(1_500)
+            };
+            run_gate_check(&platform, &store, &policy, &pr_ref, &options)
+                .await
+                .expect("gate")
+                .conclusion
+        };
+
+        assert_eq!(conclusion("github:1").await, CheckConclusion::Failure, "not taken yet");
+        let submission = SelfCheckSubmission {
+            self_check_id: "sc1".into(),
+            expected_nonce_hash: "nonce".into(),
+            answers_json: "[]".into(),
+            feedback_json: "[]".into(),
+            grade: 0.5,
+            seconds_spent: 1,
+            completed_at: 1_500,
+        };
+        let key = OrgEncryptionKey::from_secret("a secret for this test only").expect("key");
+        assert!(store.complete_self_check(&submission, &key).await.expect("complete"));
+        assert_eq!(conclusion("github:1").await, CheckConclusion::Success);
+        assert_eq!(conclusion("github:2").await, CheckConclusion::Failure, "another repository");
+
+        let published = platform.published.lock().expect("lock");
+        assert!(published.iter().all(|check| check.details_url == page));
+    }
+
+    #[test]
+    fn ai_share_counts_the_pull_request_only_and_reports_missing_commits() {
+        let dir = TempDir::new("ai-share");
+        let p = &dir.path;
+        let commit = |file: &str, lines: usize, message: &str| {
+            fs::write(p.join(file), "line\n".repeat(lines)).expect("write");
+            git(p, &["add", "."]);
+            git(p, &["commit", "-q", "-m", message]);
+            git_stdout(p, &["rev-parse", "HEAD"])
+        };
+        git(p, &["init", "-b", "main"]);
+        git(p, &["config", "user.name", "Alice"]);
+        git(p, &["config", "user.email", "alice@example.com"]);
+        let base = commit("old.rs", 500, "old work");
+        commit("mine.rs", 10, "by hand");
+        let head =
+            commit("ai.rs", 30, "with help\n\nCo-authored-by: Claude <noreply@anthropic.com>");
+
+        let share = pr_ai_share(p, &base, &head).expect("share");
+        assert!((share - 0.75).abs() < 1e-9, "{share}");
+        assert!(pr_ai_share(p, &"a".repeat(40), &head).is_err());
+        assert!(pr_ai_share(p, &base, &"b".repeat(40)).is_err());
     }
 
     type RecordedReq = (HttpMethod, String, Option<String>);

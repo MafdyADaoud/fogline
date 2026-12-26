@@ -15,5 +15,5 @@ pub use notes::{FileLineRanges, GitAiNoteAdapter, LineAttribution, NoteAdapter};
 pub use trailers::parse_ai_coauthor;
 pub use walk::{
     AttributionSource, CommitStats, FileStat, WalkOptions, list_tracked_files, walk_history,
-    walk_history_with_adapters,
+    walk_history_with_adapters, walk_range,
 };
