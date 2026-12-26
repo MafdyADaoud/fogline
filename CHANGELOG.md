@@ -4,9 +4,21 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-26
+
+Fogline moved to the `fogline-dev` organization on GitHub. This release repairs the GitHub Action, which v0.2.0 can no longer install.
+
 ### Added
 
 - `site/`: a static landing page with a waitlist form, deployed from `main` to GitHub Pages once `WAITLIST_FORM_ACTION` is set (#3).
+
+### Changed
+
+- The repository moved to `fogline-dev/fogline`. Workflows that use the GitHub Action should change `MafdyADaoud/fogline/integrations/github-action@v0.2.0` to `fogline-dev/fogline/integrations/github-action@v0.2.1`. The signatures of v0.1.0 and v0.2.0 still name the old address; the README shows how to check them.
+
+### Fixed
+
+- GitHub Action: v0.2.0 can no longer check its own build attestation, because GitHub does not find attestations through a repository that has moved. The installer now looks them up under the old owner for v0.1.0 and v0.2.0.
 
 ## [0.2.0] - 2026-12-24
 
@@ -102,6 +114,7 @@ First public pre-release: the local CLI (`fogline scan`, `fogline map`, `fogline
 
 - Change decay no longer counts a member's own later commits against their earlier evidence, so steady contributors aren't scored below one-commit authors (#75).
 
-[Unreleased]: https://github.com/MafdyADaoud/fogline/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/MafdyADaoud/fogline/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/MafdyADaoud/fogline/releases/tag/v0.1.0
+[Unreleased]: https://github.com/fogline-dev/fogline/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/fogline-dev/fogline/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/fogline-dev/fogline/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/fogline-dev/fogline/releases/tag/v0.1.0

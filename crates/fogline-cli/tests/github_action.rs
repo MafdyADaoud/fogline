@@ -5,6 +5,7 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -318,5 +319,81 @@ fn action_installs_the_release_of_this_version() {
     // `${{ }}` inside a script would let a pull request inject commands.
     for step in action["runs"]["steps"].as_sequence().expect("steps") {
         assert!(!step["run"].as_str().expect("run").contains("${{"));
+    }
+}
+
+/// Runs `install.sh` for `version` with stand-ins for `curl` and `gh`, and returns the calls they got.
+fn install_calls(version: &str) -> String {
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("fogline-install-{}-{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    for sub in ["tools", "release", "runner"] {
+        fs::create_dir_all(dir.join(sub)).expect("mkdir");
+    }
+    let script = |path: PathBuf, body: &str| {
+        fs::write(&path, format!("#!/usr/bin/env bash\n{body}\n")).expect("write script");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod");
+    };
+    script(
+        dir.join("tools/curl"),
+        "while [ \"$1\" != -o ]; do shift; done\n\
+         echo \"curl $3\" >> \"$FAKE/calls\"\ncp \"$FAKE/release/$2\" \"$2\"",
+    );
+    script(dir.join("tools/gh"), "echo \"gh $*\" >> \"$FAKE/calls\"");
+    script(dir.join("release/fogline"), "echo fogline");
+
+    // The script picks its checksum tool by system, so name the one the test runs on.
+    let (os, target) = if cfg!(target_os = "macos") {
+        ("macOS", "x86_64-apple-darwin")
+    } else {
+        ("Linux", "x86_64-unknown-linux-musl")
+    };
+    let archive = format!("fogline-{version}-{target}.tar.gz");
+    let packed = Command::new("bash")
+        .current_dir(dir.join("release"))
+        .args(["-c", "tar -czf \"$0\" fogline && shasum -a 256 \"$0\" > SHA256SUMS.txt", &archive])
+        .status()
+        .expect("pack release");
+    assert!(packed.success());
+
+    let path = std::env::var("PATH").expect("PATH");
+    let out = Command::new("bash")
+        .arg(action_dir().join("install.sh"))
+        .env("PATH", format!("{}:{path}", dir.join("tools").display()))
+        .env("FAKE", &dir)
+        .env("RUNNER_TEMP", dir.join("runner"))
+        .env("RUNNER_OS", os)
+        .env("RUNNER_ARCH", "X64")
+        .env("GITHUB_SERVER_URL", "https://github.com")
+        .env("GITHUB_PATH", dir.join("github-path"))
+        .env("INPUT_BINARY", "")
+        .env("INPUT_VERSION", version)
+        .output()
+        .expect("run install.sh");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let calls = fs::read_to_string(dir.join("calls")).expect("calls");
+    let _ = fs::remove_dir_all(&dir);
+    calls
+}
+
+#[test]
+fn only_releases_from_before_the_move_may_be_signed_by_the_old_repository() {
+    // GitHub finds attestations from before the move only through the old owner.
+    let old = "--owner MafdyADaoud --signer-workflow MafdyADaoud/fogline/";
+    let new = "--repo fogline-dev/fogline --signer-workflow fogline-dev/fogline/";
+    for (version, source) in
+        [("v0.1.0", old), ("v0.2.0", old), ("v0.2.1", new), ("v0.2.0-rc.1", new)]
+    {
+        let calls = install_calls(version);
+        assert!(
+            calls.contains(&format!("{source}.github/workflows/release.yml")),
+            "{version}: {calls}"
+        );
+        assert!(
+            calls.contains(&format!(
+                "curl https://github.com/fogline-dev/fogline/releases/download/{version}/"
+            )),
+            "{version}: {calls}"
+        );
     }
 }
