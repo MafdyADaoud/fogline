@@ -540,3 +540,26 @@ fn a_range_holds_only_what_the_branch_adds() {
     assert!(walk_range(p, "missing", "feature").is_err());
     assert!(walk_range(p, "main", "missing").is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_range_does_not_need_files_whose_content_stays_the_same() {
+    let repo = TempRepo::new("partial");
+    let p = &repo.path;
+    run_git(p, &["init", "-b", "main"]);
+    run_git(p, &["config", "user.name", "Alice"]);
+    run_git(p, &["config", "user.email", "alice@example.com"]);
+    fs::write(p.join("run.sh"), "true\n").expect("write file");
+    run_git(p, &["add", "."]);
+    run_git(p, &["commit", "--quiet", "-m", "start"]);
+    run_git(p, &["update-index", "--chmod=+x", "run.sh"]);
+    run_git(p, &["commit", "--quiet", "-m", "make it a program"]);
+
+    // As in a partial clone, where only changed files are fetched.
+    let id = run_git(p, &["rev-parse", "HEAD:run.sh"]);
+    let id = id.trim();
+    fs::remove_file(p.join(".git/objects").join(&id[..2]).join(&id[2..])).expect("remove blob");
+
+    let range = walk_range(p, "HEAD~1", "HEAD").expect("walk range");
+    assert_eq!((range[0].files[0].path.as_str(), range[0].files[0].lines_added), ("run.sh", 0));
+}

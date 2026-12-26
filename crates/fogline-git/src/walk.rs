@@ -450,6 +450,17 @@ fn diff_commit_files(
                     }
                     Change::Modification { entry_mode, previous_id, id, location, .. } => {
                         if entry_mode.is_blob() {
+                            // Only the file's mode changed, so its content may be missing from a
+                            // partial clone.
+                            if previous_id == id {
+                                diffs.push(RawFileDiff {
+                                    path: location.to_str_lossy().into_owned(),
+                                    added: 0,
+                                    deleted: 0,
+                                    added_ranges: Vec::new(),
+                                });
+                                return Ok(());
+                            }
                             let old_bytes = read_blob_bytes(repo, previous_id.detach())?;
                             let new_bytes = read_blob_bytes(repo, id.detach())?;
                             let (added, deleted, added_ranges) =
