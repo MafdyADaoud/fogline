@@ -386,7 +386,7 @@ Forty-five tasks across six phases; each has acceptance criteria the agent must 
   - Notes saved in `docs/research/`; top 5 pains ranked; pricing reactions recorded
 - [x] **P0-02** Landing page with waitlist
   - Static site, one headline, one demo image, email capture; deploys from `main`
-- [ ] **P0-03** Draft the launch essay "Your bus factor is lying to you"
+- [x] **P0-03** Draft the launch essay "Your bus factor is lying to you"
   - Under 1,500 words, every claim linked to a source
 - [x] **P0-04** HUMAN DECISION: product name, licence, open-core boundary
   - Recorded in `docs/adr/0001-open-core.md`
