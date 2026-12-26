@@ -10,6 +10,7 @@ pub mod briefing;
 mod error;
 pub mod gate;
 mod modules;
+pub mod policy;
 mod pr;
 pub mod selfcheck;
 pub mod simulate;

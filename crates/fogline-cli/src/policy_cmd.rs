@@ -4,8 +4,9 @@ use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, bail};
-use fogline_core::{PolicyLayer, PolicySource, Preset, ResolvedPolicy, resolve_policy};
+use anyhow::{Context, Error, Result, anyhow};
+use fogline_core::{PolicyLayer, Preset, ResolvedPolicy, resolve_policy};
+use fogline_flows::policy::{POLICY_FILE, PolicyFileError, parse_policy_file};
 use fogline_flows::simulate::simulate_policy_on_commits;
 use fogline_git::{WalkOptions, walk_history};
 
@@ -62,20 +63,25 @@ pub fn run_simulate(repo_path: &Path, file: Option<&Path>, days: u32) -> Result<
 pub fn load_policy_file(file: &Path) -> Result<(PolicyLayer, ResolvedPolicy)> {
     let raw = fs::read_to_string(file)
         .with_context(|| format!("failed to read policy file `{}`", file.display()))?;
-    let layer: PolicyLayer = serde_yaml_ng::from_str(&raw)
-        .with_context(|| format!("invalid policy YAML in `{}`", file.display()))?;
-    if layer.version.is_none() {
-        bail!("missing required `version: 1` in `{}`", file.display());
-    }
-    let preset = layer.preset.unwrap_or(Preset::Balanced);
-    let resolved = resolve_policy(preset, &[(PolicySource::Repo, layer.clone())], None)
-        .with_context(|| format!("failed to resolve policy in `{}`", file.display()))?;
-    Ok((layer, resolved))
+    parse_policy_file(&raw).map_err(|err| {
+        let file = file.display();
+        match err {
+            PolicyFileError::Yaml(e) => {
+                Error::new(e).context(format!("invalid policy YAML in `{file}`"))
+            }
+            PolicyFileError::MissingVersion => {
+                anyhow!("missing required `version: 1` in `{file}`")
+            }
+            PolicyFileError::Invalid(e) => {
+                Error::new(e).context(format!("failed to resolve policy in `{file}`"))
+            }
+        }
+    })
 }
 
 /// Load `<repo_root>/.fogline.yml` if present, or fall back to [`Preset::Balanced`].
 pub fn load_repo_policy_or_default(repo_root: &Path) -> Result<ResolvedPolicy> {
-    let candidate = repo_root.join(".fogline.yml");
+    let candidate = repo_root.join(POLICY_FILE);
     if candidate.is_file() {
         let (_, resolved) = load_policy_file(&candidate)?;
         return Ok(resolved);

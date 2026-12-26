@@ -9,6 +9,8 @@ use fogline_platforms::PlatformError;
 use fogline_store::StoreError;
 use thiserror::Error;
 
+use crate::policy::PolicyFileError;
+
 /// Errors returned by the briefing, gate and self-check flows.
 #[derive(Debug, Error)]
 pub enum FlowError {
@@ -27,6 +29,9 @@ pub enum FlowError {
     /// JSON encoding or decoding failed.
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    /// `.fogline.yml` is not a valid policy.
+    #[error(transparent)]
+    Policy(#[from] PolicyFileError),
     /// The caller's ticket lookup failed.
     #[error(transparent)]
     Ticket(Box<dyn StdError + Send + Sync>),

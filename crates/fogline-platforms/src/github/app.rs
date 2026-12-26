@@ -1,5 +1,7 @@
 //! GitHub App mode adapter (`AdapterMode::App`).
 
+use std::fmt;
+
 use fogline_core::policy::Platform;
 
 use super::DEFAULT_API_BASE_URL;
@@ -15,12 +17,21 @@ use crate::{
 };
 
 /// Configuration for [`GitHubAppAdapter`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GitHubAppConfig {
     /// GitHub REST API base URL (defaults to `https://api.github.com`).
     pub api_base_url: String,
     /// Short-lived installation access token scoped to the target repository.
     pub installation_token: String,
+}
+
+/// Leaves the token out, so logging the configuration can't leak it.
+impl fmt::Debug for GitHubAppConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GitHubAppConfig")
+            .field("api_base_url", &self.api_base_url)
+            .finish_non_exhaustive()
+    }
 }
 
 impl GitHubAppConfig {
