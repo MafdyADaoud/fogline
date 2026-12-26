@@ -11,4 +11,4 @@ Fogline adopts the [Contributor Covenant, version 2.1](https://www.contributor-c
 
 ## Reporting
 
-If you experience or witness unacceptable behaviour, contact the maintainers privately through [GitHub's private contact options](https://github.com/MafdyADaoud) or by opening a [private security advisory](https://github.com/MafdyADaoud/fogline/security/advisories/new) marked "Conduct". Reports are handled confidentially. Maintainers who do not follow the code of conduct may be removed from the project.
+If you experience or witness unacceptable behaviour, contact the maintainers privately through [GitHub's private contact options](https://github.com/MafdyADaoud) or by opening a [private security advisory](https://github.com/fogline-dev/fogline/security/advisories/new) marked "Conduct". Reports are handled confidentially. Maintainers who do not follow the code of conduct may be removed from the project.
