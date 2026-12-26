@@ -2,8 +2,6 @@
 //! grade answers, record `explain_back` signals, and keep results strictly private (`P2-04`).
 
 pub mod http;
-pub mod service;
-pub mod token;
 
 #[cfg(test)]
 mod rescan_tests;
@@ -19,6 +17,9 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
+use fogline_flows::scan_repo_modules;
+use fogline_flows::selfcheck::service::{CreateSelfCheckRequest, create_self_check_session};
+use fogline_flows::selfcheck::token::{LinkSigningKey, random_hex};
 use fogline_llm::LlmService;
 use fogline_store::{
     MemberConsent, MemberRecord, MemberRole, ModuleRecord, OrgEncryptionKey, RepoRecord,
@@ -29,12 +30,10 @@ use tokio::sync::oneshot;
 
 use crate::llm_env::{LazyEnvProvider, validate_provider_base_url};
 use crate::policy_cmd::{load_policy_file, load_repo_policy_or_default};
-use crate::scan::{repo_id_for, scan_repo_modules};
+use crate::scan::repo_id_for;
 use crate::ticket::{TicketClient, resolve_ticket_context};
 
 use self::http::{SelfCheckServerState, serve_self_check};
-use self::service::{CreateSelfCheckRequest, create_self_check_session};
-use self::token::{LinkSigningKey, random_hex};
 
 const DEFAULT_DIFF_MAX_CHARS: usize = 32_000;
 

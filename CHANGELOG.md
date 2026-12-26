@@ -4,6 +4,10 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Changed
+
+- New crate `fogline-flows` holds the pull request briefing, merge gate, gate simulation and self-check logic that lived inside the `fogline` command line, so a server can run the same code. Commands and their output are unchanged (#21).
+
 ## [0.2.1] - 2026-12-26
 
 Fogline moved to the `fogline-dev` organization on GitHub. This release repairs the GitHub Action, which v0.2.0 can no longer install.
