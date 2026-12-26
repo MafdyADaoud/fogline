@@ -133,6 +133,18 @@ pub fn walk_history(repo_path: &Path, options: &WalkOptions) -> Result<Vec<Commi
     walk_history_with_adapters(repo_path, options, &[])
 }
 
+/// Like [`walk_history`], for the commits that `head` has and `base` doesn't: what a pull request
+/// adds. Only these commits' files are read, so it also works in a clone that lacks older ones.
+///
+/// # Errors
+///
+/// Returns [`GitError`] if the repository cannot be opened, `base` or `head` is not a commit in
+/// it, or object/tree traversal fails.
+pub fn walk_range(repo_path: &Path, base: &str, head: &str) -> Result<Vec<CommitStats>, GitError> {
+    let options = WalkOptions { rev: head.to_string(), since_unix_secs: None };
+    walk(repo_path, &options, Some(base), &[])
+}
+
 /// Walk commit history with additional custom [`NoteAdapter`]s consulted after [`GitAiNoteAdapter`].
 ///
 /// # Errors
@@ -144,22 +156,37 @@ pub fn walk_history_with_adapters(
     options: &WalkOptions,
     extra_adapters: &[&dyn NoteAdapter],
 ) -> Result<Vec<CommitStats>, GitError> {
-    let repo = gix::open(repo_path).map_err(|e| GitError::Open(e.to_string()))?;
-    let tip = repo
-        .rev_parse_single(options.rev.as_str())
-        .map_err(|e| GitError::RevParse { rev: options.rev.clone(), detail: e.to_string() })?;
-    let tip_obj = tip
+    walk(repo_path, options, None, extra_adapters)
+}
+
+fn commit_id(repo: &gix::Repository, rev: &str) -> Result<gix::ObjectId, GitError> {
+    let unresolved = |detail: String| GitError::RevParse { rev: rev.to_string(), detail };
+    let object = repo
+        .rev_parse_single(rev)
+        .map_err(|e| unresolved(e.to_string()))?
         .object()
-        .map_err(|e| GitError::RevParse { rev: options.rev.clone(), detail: e.to_string() })?;
-    let tip_commit = tip_obj
-        .try_into_commit()
-        .map_err(|e| GitError::RevParse { rev: options.rev.clone(), detail: e.to_string() })?;
+        .map_err(|e| unresolved(e.to_string()))?;
+    Ok(object.try_into_commit().map_err(|e| unresolved(e.to_string()))?.id)
+}
+
+fn walk(
+    repo_path: &Path,
+    options: &WalkOptions,
+    exclude: Option<&str>,
+    extra_adapters: &[&dyn NoteAdapter],
+) -> Result<Vec<CommitStats>, GitError> {
+    let repo = gix::open(repo_path).map_err(|e| GitError::Open(e.to_string()))?;
+    let tip = commit_id(&repo, &options.rev)?;
+    let excluded = exclude.map(|rev| commit_id(&repo, rev)).transpose()?;
 
     let notes_tree = load_notes_tree(&repo, "refs/notes/ai")?;
     let mailmap = repo.open_mailmap();
 
-    let walk =
-        repo.rev_walk([tip_commit.id]).all().map_err(|e| GitError::Traversal(e.to_string()))?;
+    let walk = repo
+        .rev_walk([tip])
+        .with_hidden(excluded)
+        .all()
+        .map_err(|e| GitError::Traversal(e.to_string()))?;
 
     let git_ai = GitAiNoteAdapter;
     let mut commits = Vec::new();

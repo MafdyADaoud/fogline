@@ -16,8 +16,8 @@ pub mod selfcheck;
 pub mod simulate;
 
 pub use error::FlowError;
-pub use modules::scan_repo_modules;
-pub use pr::short_sha;
+pub use modules::{TouchedModules, record_touched_modules, scan_repo_modules};
+pub use pr::{diff_text, short_sha};
 
 #[cfg(test)]
 mod tests {

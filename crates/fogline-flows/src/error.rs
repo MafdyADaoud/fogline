@@ -3,6 +3,7 @@
 use std::error::Error as StdError;
 use std::fmt::Write as _;
 
+use fogline_git::GitError;
 use fogline_llm::LlmError;
 use fogline_parse::ParseError;
 use fogline_platforms::PlatformError;
@@ -26,6 +27,9 @@ pub enum FlowError {
     /// Source module detection failed.
     #[error(transparent)]
     Parse(#[from] ParseError),
+    /// Git history could not be read.
+    #[error(transparent)]
+    Git(#[from] GitError),
     /// JSON encoding or decoding failed.
     #[error(transparent)]
     Json(#[from] serde_json::Error),
