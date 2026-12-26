@@ -13,8 +13,8 @@ use crate::error::StoreError;
 use crate::models::{
     AuditLogRecord, CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord,
     MemberRole, ModuleRecord, RepoRecord, ScoreScope, SignalRecord, ViewerContext, VisibleScore,
-    can_view_member_score,
 };
+use crate::visibility::can_view_member_score;
 
 /// Local `SQLite` persistence handle for Fogline CLI and CI-only scans.
 #[derive(Debug, Clone)]

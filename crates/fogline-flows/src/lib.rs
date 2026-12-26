@@ -24,7 +24,7 @@ mod tests {
     use fogline_core::Policy;
     use fogline_llm::{InMemoryCache, LlmProvider, LlmService};
     use fogline_platforms::{CodePlatform, PullRequestRef};
-    use fogline_store::{OrgEncryptionKey, SqliteStore};
+    use fogline_store::{OrgEncryptionKey, Store};
 
     use crate::selfcheck::token::LinkSigningKey;
 
@@ -33,10 +33,10 @@ mod tests {
     /// A server runs each flow in a spawned task, which only compiles while the futures are
     /// `Send`. Never called: compiling it is the test.
     #[allow(dead_code)]
-    fn flows_can_run_in_spawned_tasks<P: CodePlatform, L: LlmProvider>(
+    fn flows_can_run_in_spawned_tasks<P: CodePlatform, S: Store, L: LlmProvider>(
         platform: &P,
         llm: &LlmService<L, InMemoryCache>,
-        store: &SqliteStore,
+        store: &S,
         policy: &Policy,
         pr: &PullRequestRef,
         keys: &(LinkSigningKey, OrgEncryptionKey),

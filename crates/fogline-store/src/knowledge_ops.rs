@@ -10,10 +10,10 @@ use crate::crypto::{OrgEncryptionKey, decrypt_at_rest, encrypt_at_rest};
 use crate::error::StoreError;
 use crate::models::{
     MemberConsent, MemberRecord, MemberRole, ModuleAggregateStats, ModuleRecord, NewKnowledgeEntry,
-    RepoRecord, ViewerContext, VisibleKnowledgeEntry, can_view_knowledge, can_view_member_score,
-    parse_visibility, visibility_as_str,
+    RepoRecord, ViewerContext, VisibleKnowledgeEntry, parse_visibility, visibility_as_str,
 };
 use crate::sqlite::SqliteStore;
+use crate::visibility::{can_view_knowledge, can_view_member_score};
 
 fn knowledge_aad(id: &str, member_id: &str) -> String {
     format!("knowledge:{id}:{member_id}")

@@ -1,19 +1,19 @@
-//! Privacy tests for `team_module_health`: only consenting members are counted (#82).
+//! Team figures (`team_module_health`): only consenting members are counted (#82).
 
 use std::collections::BTreeSet;
 
-use fogline_core::{Preset, SignalKind, VisibilityLevel, resolve_policy};
-use fogline_store::{
+use crate::{
     ComprehensionScoreRecord, MemberConsent, MemberRecord, MemberRole, ModuleRecord, RepoRecord,
-    SignalRecord, SqliteStore, TeamModuleHealthRow, ViewerContext,
+    SignalRecord, Store, TeamModuleHealthRow, ViewerContext,
 };
+use fogline_core::{Preset, SignalKind, VisibilityLevel, resolve_policy};
 
 const NOW: i64 = 1_765_000_000;
 const DAY: i64 = 86_400;
 
 /// One module that `tara` understood 35 days ago and still understands now.
-async fn store_with_tara(consent: VisibilityLevel) -> SqliteStore {
-    let store = SqliteStore::open_in_memory().await.expect("open in-memory db");
+async fn store_with_tara<S: Store>(open: &impl AsyncFn() -> S, consent: VisibilityLevel) -> S {
+    let store = open().await;
     store
         .upsert_repo(&RepoRecord {
             id: "repo".to_string(),
@@ -87,7 +87,7 @@ fn viewer(id: &str, role: MemberRole, team: &[&str]) -> ViewerContext {
     }
 }
 
-async fn health(store: &SqliteStore, viewer: &ViewerContext) -> TeamModuleHealthRow {
+async fn health(store: &impl Store, viewer: &ViewerContext) -> TeamModuleHealthRow {
     let policy = resolve_policy(Preset::Balanced, &[], None).expect("policy");
     let mut rows = store
         .team_module_health(viewer, "repo", &policy.policy.scoring, NOW - 30 * DAY)
@@ -97,15 +97,17 @@ async fn health(store: &SqliteStore, viewer: &ViewerContext) -> TeamModuleHealth
     rows.remove(0)
 }
 
-#[tokio::test]
-async fn a_member_is_counted_only_from_lead_consent_upwards() {
+/// A member counts only with `lead` consent or wider, and only for their own lead and admins.
+pub async fn a_member_is_counted_only_from_lead_consent_upwards<S: Store>(
+    open: impl AsyncFn() -> S,
+) {
     for (consent, counted) in [
         (VisibilityLevel::Private, 0),
         (VisibilityLevel::Lead, 1),
         (VisibilityLevel::Team, 1),
         (VisibilityLevel::Public, 1),
     ] {
-        let store = store_with_tara(consent).await;
+        let store = store_with_tara(&open, consent).await;
         for v in [
             viewer("lena", MemberRole::Lead, &["tara", "lena"]),
             viewer("ada", MemberRole::Admin, &[]),
@@ -120,19 +122,33 @@ async fn a_member_is_counted_only_from_lead_consent_upwards() {
     }
 }
 
-#[tokio::test]
-async fn a_lead_who_has_not_consented_is_not_counted_even_for_themselves() {
-    let store = store_with_tara(VisibilityLevel::Private).await;
+/// The viewer needs consent to be counted too.
+pub async fn a_lead_who_has_not_consented_is_not_counted_even_for_themselves<S: Store>(
+    open: impl AsyncFn() -> S,
+) {
+    let store = store_with_tara(&open, VisibilityLevel::Private).await;
     let row = health(&store, &viewer("tara", MemberRole::Lead, &["tara"])).await;
     assert_eq!((row.current_experts, row.previous_experts), (0, 0));
 }
 
-#[tokio::test]
-async fn withdrawing_consent_does_not_look_like_a_lost_expert() {
-    let store = store_with_tara(VisibilityLevel::Team).await;
+/// Withdrawing consent removes a member from past figures as well.
+pub async fn withdrawing_consent_does_not_look_like_a_lost_expert<S: Store>(
+    open: impl AsyncFn() -> S,
+) {
+    let store = store_with_tara(&open, VisibilityLevel::Team).await;
     let ada = viewer("ada", MemberRole::Admin, &[]);
     assert_eq!(health(&store, &ada).await.previous_experts, 1);
     store.set_member_consent("tara", MemberConsent::default()).await.expect("withdraw");
     let row = health(&store, &ada).await;
     assert_eq!((row.current_experts, row.previous_experts), (0, 0));
+}
+
+/// Ordinary members get an error, not an empty answer.
+pub async fn ordinary_members_cannot_read_team_figures<S: Store>(open: impl AsyncFn() -> S) {
+    let store = store_with_tara(&open, VisibilityLevel::Public).await;
+    let policy = resolve_policy(Preset::Balanced, &[], None).expect("policy");
+    let tom = viewer("tom", MemberRole::Member, &["tara", "tom"]);
+    let refused =
+        store.team_module_health(&tom, "repo", &policy.policy.scoring, NOW - 30 * DAY).await;
+    assert!(refused.is_err());
 }

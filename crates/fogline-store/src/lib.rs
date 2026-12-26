@@ -2,6 +2,9 @@
 //!
 //! Storage: `SQLite` with embedded migrations for local CLI/CI scans, enforcing
 //! idempotent writes and privacy-checked score queries (`visible_scores`).
+//!
+//! Other databases implement [`Store`], filter with the visibility rule exported here, and prove
+//! it by running the privacy suite (feature `privacy-suite`).
 
 mod churn_ops;
 mod compliance_ops;
@@ -11,10 +14,14 @@ mod error;
 mod incident_ops;
 mod knowledge_ops;
 mod models;
+#[cfg(feature = "privacy-suite")]
+pub mod privacy_suite;
 mod profile_ops;
 mod selfcheck_ops;
 mod sqlite;
+mod store;
 mod team_ops;
+mod visibility;
 
 pub use fogline_core as core;
 
@@ -35,4 +42,6 @@ pub use models::{
     SignalRecord, ViewerContext, VisibleKnowledgeEntry, VisibleScore,
 };
 pub use sqlite::{ScanWriter, SqliteStore};
+pub use store::Store;
 pub use team_ops::TeamModuleHealthRow;
+pub use visibility::{can_view_knowledge, can_view_member_score, in_team_scope, may_be_counted};

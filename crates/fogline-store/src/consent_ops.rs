@@ -9,6 +9,7 @@ use sqlx::Row;
 use crate::error::StoreError;
 use crate::models::{MemberConsent, visibility_as_str};
 use crate::sqlite::SqliteStore;
+use crate::visibility::may_be_counted;
 
 /// `audit_log.target` of consent changes.
 ///
@@ -29,14 +30,14 @@ impl SqliteStore {
         for row in rows {
             let consent_json: String = row.try_get("consent_json")?;
             let consent: MemberConsent = serde_json::from_str(&consent_json)?;
-            if consent.max_visibility >= VisibilityLevel::Lead {
+            if may_be_counted(consent) {
                 countable.insert(row.try_get("id")?);
             }
         }
         Ok(countable)
     }
 
-    /// Lowercased emails of the people [`Self::countable_member_ids`] allows, for figures computed
+    /// Lowercased emails of the people `countable_member_ids` allows, for figures computed
     /// straight from git history.
     ///
     /// One person can have two rows whose emails differ only in case. They are left out unless

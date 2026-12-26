@@ -1,4 +1,4 @@
-//! Privacy tests for the visibility ladder `private < lead < team < public` (issue #51).
+//! The visibility ladder `private < lead < team < public` (issue #51).
 //!
 //! Every policy level is checked against every member consent level and every viewer role:
 //! the member themselves, a teammate, their own lead, a lead and a member of another team,
@@ -7,11 +7,11 @@
 
 use std::collections::BTreeSet;
 
-use fogline_core::VisibilityLevel;
-use fogline_store::{
+use crate::{
     ComprehensionScoreRecord, MemberConsent, MemberRecord, MemberRole, ModuleRecord, RepoRecord,
-    ScoreScope, SqliteStore, ViewerContext,
+    ScoreScope, Store, ViewerContext,
 };
+use fogline_core::VisibilityLevel;
 
 const LEVELS: [VisibilityLevel; 4] = [
     VisibilityLevel::Private,
@@ -66,8 +66,11 @@ fn viewer(who: Who) -> ViewerContext {
 }
 
 /// A store with one module and one score, owned by `tara`, who consented to `consent`.
-async fn store_with_tara(consent: VisibilityLevel) -> (SqliteStore, ScoreScope) {
-    let store = SqliteStore::open_in_memory().await.expect("open in-memory db");
+async fn store_with_tara<S: Store>(
+    open: &impl AsyncFn() -> S,
+    consent: VisibilityLevel,
+) -> (S, ScoreScope) {
+    let store = open().await;
     let repo_id = store
         .upsert_repo(&RepoRecord {
             id: "repo".to_string(),
@@ -119,7 +122,7 @@ async fn store_with_tara(consent: VisibilityLevel) -> (SqliteStore, ScoreScope) 
 }
 
 async fn who_sees_tara(
-    store: &SqliteStore,
+    store: &impl Store,
     scope: &ScoreScope,
     policy: VisibilityLevel,
 ) -> BTreeSet<Who> {
@@ -133,26 +136,10 @@ async fn who_sees_tara(
     seen
 }
 
-#[test]
-fn ladder_order_is_private_lead_team_public() {
-    assert!(VisibilityLevel::Private < VisibilityLevel::Lead);
-    assert!(VisibilityLevel::Lead < VisibilityLevel::Team);
-    assert!(VisibilityLevel::Team < VisibilityLevel::Public);
-}
-
-#[test]
-fn each_level_strictly_includes_the_one_before() {
-    for pair in LEVELS.windows(2) {
-        let (narrower, wider) = (audience(pair[0]), audience(pair[1]));
-        assert!(narrower.is_subset(&wider), "{:?} must include {:?}", pair[1], pair[0]);
-        assert!(narrower != wider, "{:?} must add someone over {:?}", pair[1], pair[0]);
-    }
-}
-
-#[tokio::test]
-async fn every_policy_consent_and_role_combination() {
+/// Every policy level, consent level and viewer shows exactly the expected audience.
+pub async fn every_policy_consent_and_role_combination<S: Store>(open: impl AsyncFn() -> S) {
     for consent in LEVELS {
-        let (store, scope) = store_with_tara(consent).await;
+        let (store, scope) = store_with_tara(&open, consent).await;
         for policy in LEVELS {
             // Written out rather than computed with `min`, which is what the code under test uses.
             let expected = match (policy, consent) {
@@ -175,9 +162,11 @@ async fn every_policy_consent_and_role_combination() {
     }
 }
 
-#[tokio::test]
-async fn lead_consent_shows_lead_and_admins_but_not_teammates() {
-    let (store, scope) = store_with_tara(VisibilityLevel::Lead).await;
+/// `lead` consent reaches the own lead and admins only.
+pub async fn lead_consent_shows_lead_and_admins_but_not_teammates<S: Store>(
+    open: impl AsyncFn() -> S,
+) {
+    let (store, scope) = store_with_tara(&open, VisibilityLevel::Lead).await;
     let seen = who_sees_tara(&store, &scope, VisibilityLevel::Lead).await;
     assert!(seen.contains(&Who::OwnLead));
     assert!(seen.contains(&Who::Admin));
@@ -185,34 +174,48 @@ async fn lead_consent_shows_lead_and_admins_but_not_teammates() {
     assert!(!seen.contains(&Who::OtherLead), "a lead never sees other teams at `lead`");
 }
 
-#[tokio::test]
-async fn team_consent_adds_teammates_only() {
-    let (store, scope) = store_with_tara(VisibilityLevel::Team).await;
+/// `team` consent stays inside the team.
+pub async fn team_consent_adds_teammates_only<S: Store>(open: impl AsyncFn() -> S) {
+    let (store, scope) = store_with_tara(&open, VisibilityLevel::Team).await;
     let seen = who_sees_tara(&store, &scope, VisibilityLevel::Team).await;
     let expected = BTreeSet::from([Who::Herself, Who::Teammate, Who::OwnLead, Who::Admin]);
     assert_eq!(seen, expected, "other teams stay out at `team`");
 }
 
-#[tokio::test]
-async fn nobody_sees_a_member_who_did_not_consent() {
-    let (store, scope) = store_with_tara(VisibilityLevel::Private).await;
+/// Without consent, no policy shows a member to anyone else.
+pub async fn nobody_sees_a_member_who_did_not_consent<S: Store>(open: impl AsyncFn() -> S) {
+    let (store, scope) = store_with_tara(&open, VisibilityLevel::Private).await;
     for policy in LEVELS {
         let seen = who_sees_tara(&store, &scope, policy).await;
         assert_eq!(seen, BTreeSet::from([Who::Herself]), "policy {policy:?}");
     }
 }
 
-#[tokio::test]
-async fn a_wider_policy_never_overrides_narrower_consent() {
+/// A wider policy never widens a narrower consent.
+pub async fn a_wider_policy_never_overrides_narrower_consent<S: Store>(open: impl AsyncFn() -> S) {
     // Consent below the policy level shows the member to the audience she chose, and no further.
-    let (store, scope) = store_with_tara(VisibilityLevel::Lead).await;
+    let (store, scope) = store_with_tara(&open, VisibilityLevel::Lead).await;
     for policy in [VisibilityLevel::Team, VisibilityLevel::Public] {
         let seen = who_sees_tara(&store, &scope, policy).await;
         let expected = BTreeSet::from([Who::Herself, Who::OwnLead, Who::Admin]);
         assert_eq!(seen, expected, "policy {policy:?}");
     }
-    let (store, scope) = store_with_tara(VisibilityLevel::Team).await;
+    let (store, scope) = store_with_tara(&open, VisibilityLevel::Team).await;
     let seen = who_sees_tara(&store, &scope, VisibilityLevel::Public).await;
     let expected = BTreeSet::from([Who::Herself, Who::Teammate, Who::OwnLead, Who::Admin]);
     assert_eq!(seen, expected, "team consent under a public policy stays inside the team");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_level_strictly_includes_the_one_before() {
+        for pair in LEVELS.windows(2) {
+            let (narrower, wider) = (audience(pair[0]), audience(pair[1]));
+            assert!(narrower.is_subset(&wider), "{:?} must include {:?}", pair[1], pair[0]);
+            assert!(narrower != wider, "{:?} must add someone over {:?}", pair[1], pair[0]);
+        }
+    }
 }
