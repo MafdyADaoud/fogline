@@ -4,6 +4,11 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+
+- `fogline-platforms`: GitHub App login. `create_installation_token` signs in as the app and gets a one-hour token limited to one repository and the permissions Fogline needs. Debug output of tokens and keys hides the secret (#21).
+- `fogline-flows`: `fetch_target_policy` reads `.fogline.yml` from a pull request's target branch through the platform API, without a checkout (#21).
+
 ### Changed
 
 - New crate `fogline-flows` holds the pull request briefing, merge gate, gate simulation and self-check logic that lived inside the `fogline` command line, so a server can run the same code. Commands and their output are unchanged (#21).

@@ -34,6 +34,9 @@ pub enum PlatformError {
     /// Payload or response deserialization failure.
     #[error("serialization error: {0}")]
     Serialization(String),
+    /// The GitHub App private key could not be read or used to sign.
+    #[error("invalid GitHub App private key: {0}")]
+    AppPrivateKey(String),
     /// Webhook HMAC signature was missing, malformed, or did not verify.
     #[error("invalid webhook signature")]
     WebhookSignature,

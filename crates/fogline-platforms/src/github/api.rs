@@ -208,7 +208,7 @@ async fn fetch_paginated<T: HttpTransport, Item: for<'de> Deserialize<'de>>(
     Ok(items)
 }
 
-async fn send_json_req<T: HttpTransport>(
+pub(crate) async fn send_json_req<T: HttpTransport>(
     transport: &T,
     method: HttpMethod,
     url: &str,
