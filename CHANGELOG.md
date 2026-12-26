@@ -9,6 +9,7 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 - `fogline-platforms`: GitHub App login. `create_installation_token` signs in as the app and gets a one-hour token limited to one repository and the permissions Fogline needs. Debug output of tokens and keys hides the secret (#21).
 - `fogline-flows`: `fetch_target_policy` reads `.fogline.yml` from a pull request's target branch through the platform API, without a checkout (#21).
 - `fogline-store`: the `Store` trait, the visibility rule as public functions, and a privacy test suite (feature `privacy-suite`) that any database behind Fogline must pass (#21).
+- `fogline-store`: `team_health_rows` computes team figures from plain records, so every database counts the same way (#21).
 
 ### Changed
 

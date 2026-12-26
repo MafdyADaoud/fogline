@@ -43,5 +43,5 @@ pub use models::{
 };
 pub use sqlite::{ScanWriter, SqliteStore};
 pub use store::Store;
-pub use team_ops::TeamModuleHealthRow;
+pub use team_ops::{TeamHealthData, TeamModuleHealthRow, team_health_rows};
 pub use visibility::{can_view_knowledge, can_view_member_score, in_team_scope, may_be_counted};
