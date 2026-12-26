@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: fogline-dev/fogline/integrations/github-action@v0.2.0
+      - uses: fogline-dev/fogline/integrations/github-action@v0.2.1
         with:
           llm-api-key: ${{ secrets.FOGLINE_LLM_KEY }} # leave out for the gate only
           bypass-roles: alice=lead,bob=lead
