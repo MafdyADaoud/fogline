@@ -10,7 +10,7 @@ use fogline_llm::{
 };
 use fogline_store::{
     ComprehensionScoreRecord, NewSelfCheck, OrgEncryptionKey, SelfCheckSubmission, SignalRecord,
-    SqliteStore,
+    Store,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -145,15 +145,16 @@ pub struct SubmittedSelfCheckResult {
 ///
 /// # Errors
 ///
-/// Returns an error if LLM question generation, token signing, or `SQLite` persistence fails.
-pub async fn create_self_check_session<L, C>(
-    store: &SqliteStore,
+/// Returns an error if LLM question generation, token signing, or store persistence fails.
+pub async fn create_self_check_session<S, L, C>(
+    store: &S,
     llm: &LlmService<L, C>,
     policy: &Policy,
     signing_key: &LinkSigningKey,
     req: &CreateSelfCheckRequest,
 ) -> Result<IssuedSelfCheck, FlowError>
 where
+    S: Store,
     L: LlmProvider,
     C: LlmCache,
 {
@@ -205,8 +206,8 @@ where
 /// # Errors
 ///
 /// Returns [`SelfCheckError`] if the token is invalid, expired, or already consumed.
-pub async fn load_question_page_data(
-    store: &SqliteStore,
+pub async fn load_question_page_data<S: Store>(
+    store: &S,
     signing_key: &LinkSigningKey,
     policy: &Policy,
     token: &str,
@@ -239,8 +240,8 @@ pub async fn load_question_page_data(
 /// Returns [`SelfCheckError`] if the token is invalid/expired/consumed, answers are blank or
 /// mismatched in count, grading fails, or persistence fails.
 #[allow(clippy::too_many_arguments)]
-pub async fn submit_self_check_answers<L, C>(
-    store: &SqliteStore,
+pub async fn submit_self_check_answers<S, L, C>(
+    store: &S,
     llm: &LlmService<L, C>,
     policy: &Policy,
     signing_key: &LinkSigningKey,
@@ -251,6 +252,7 @@ pub async fn submit_self_check_answers<L, C>(
     now_secs: i64,
 ) -> Result<SubmittedSelfCheckResult, SelfCheckError>
 where
+    S: Store,
     L: LlmProvider,
     C: LlmCache,
 {
@@ -364,8 +366,8 @@ fn verify_token_err(
 ///
 /// Returns an error if a store read or write fails.
 #[allow(clippy::too_many_arguments)]
-pub async fn record_signals_and_recompute(
-    store: &SqliteStore,
+pub async fn record_signals_and_recompute<S: Store>(
+    store: &S,
     policy: &Policy,
     self_check_id: &str,
     pr_or_session_ref: &str,

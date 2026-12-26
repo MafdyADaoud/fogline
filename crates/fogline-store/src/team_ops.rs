@@ -12,8 +12,9 @@ use sqlx::Row;
 
 use crate::churn_ops::signal_from_row;
 use crate::error::StoreError;
-use crate::models::{MemberRole, ModuleAggregateStats, ViewerContext};
+use crate::models::{ModuleAggregateStats, ViewerContext};
 use crate::sqlite::SqliteStore;
+use crate::visibility::in_team_scope;
 
 const SECONDS_PER_DAY: f64 = 86_400.0;
 
@@ -43,17 +44,6 @@ pub struct TeamModuleHealthRow {
     pub previous_experts: u32,
 }
 
-/// Whether `member_id` is one of the people `viewer` may see team aggregates about.
-fn in_team_scope(viewer: &ViewerContext, member_id: &str) -> bool {
-    match viewer.role {
-        MemberRole::Admin => true, // org-wide
-        MemberRole::Lead => {
-            viewer.member_id == member_id || viewer.team_member_ids.contains(member_id)
-        }
-        MemberRole::Member => false,
-    }
-}
-
 impl SqliteStore {
     /// Return aggregate-only team health rows for `repo_id` comparing expert counts at
     /// `period_start` against current `comprehension_scores` (`now_secs`).
@@ -64,7 +54,7 @@ impl SqliteStore {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::InvalidValue`] if `viewer.role` is [`MemberRole::Member`], or
+    /// Returns [`StoreError::InvalidValue`] if `viewer.role` is [`MemberRole::Member`](crate::MemberRole::Member), or
     /// [`StoreError::Database`] if querying `SQLite` fails.
     pub async fn team_module_health(
         &self,

@@ -12,6 +12,10 @@ homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[features]
+# Privacy tests that every `Store` implementation must pass.
+privacy-suite = []
+
 [dependencies]
 base64 = "0.23"
 fogline-core.workspace = true
@@ -24,6 +28,7 @@ libsqlite3-sys = { version = "0.40.0", default-features = false, features = ["bu
 thiserror.workspace = true
 
 [dev-dependencies]
+fogline-store = { path = ".", features = ["privacy-suite"] }
 tokio = { version = "1", features = ["rt", "macros"] }
 
 [lints]

@@ -10,7 +10,7 @@ use fogline_platforms::{
     CheckConclusion, CheckRunRequest, CheckStatus, CodePlatform, PullRequestRef,
     parse_bypass_command,
 };
-use fogline_store::{AuditLogRecord, SqliteStore};
+use fogline_store::{AuditLogRecord, Store};
 use serde_json::json;
 
 use crate::error::{FlowError, ResultExt as _};
@@ -68,11 +68,11 @@ pub struct GateOutcome {
 ///
 /// # Errors
 ///
-/// Returns an error if platform calls, `SQLite` queries, audit log writes, or check-run publishing
+/// Returns an error if platform calls, store queries, audit log writes, or check-run publishing
 /// fail.
-pub async fn run_gate_check<P: CodePlatform>(
+pub async fn run_gate_check<P: CodePlatform, S: Store>(
     platform: &P,
-    store: &SqliteStore,
+    store: &S,
     policy: &Policy,
     pr_ref: &PullRequestRef,
     options: &GateOptions,
@@ -183,8 +183,8 @@ pub async fn run_gate_check<P: CodePlatform>(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn record_bypass_audit(
-    store: &SqliteStore,
+async fn record_bypass_audit<S: Store>(
+    store: &S,
     pr_ref: &PullRequestRef,
     head_sha: &str,
     cmd: &fogline_platforms::BypassCommand,
@@ -322,6 +322,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::simulate::simulate_policy_on_commits;
+
+    use fogline_store::SqliteStore;
 
     use super::*;
 
