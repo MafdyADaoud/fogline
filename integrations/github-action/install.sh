@@ -7,7 +7,7 @@ fail() { echo "::error title=Fogline::$1"; exit 1; }
 # Git Bash on Windows needs Unix-style paths.
 unix_path() { if command -v cygpath > /dev/null; then cygpath -u "$1"; else printf '%s' "$1"; fi; }
 
-repo=MafdyADaoud/fogline
+repo=fogline-dev/fogline
 bin_dir=$(mktemp -d "$(unix_path "$RUNNER_TEMP")/fogline-bin.XXXXXX")
 
 case "$RUNNER_OS" in Windows) exe=fogline.exe ;; *) exe=fogline ;; esac
@@ -51,8 +51,17 @@ else
   # The checksum file comes from the same place as the archive. The build attestation shows that
   # Fogline's own release workflow built it.
   if [ "$GITHUB_SERVER_URL" = https://github.com ] && command -v gh > /dev/null; then
-    gh attestation verify "$archive" --repo "$repo" \
-      --signer-workflow "$repo/.github/workflows/release.yml" ||
+    # Releases up to v0.2.0 were built before the repository moved to the fogline-dev organization.
+    # Their certificates name the old address for good, and GitHub finds their attestations only
+    # through the old owner. Accept that for exactly those versions.
+    case "$INPUT_VERSION" in
+      v0.1.0 | v0.2.0)
+        source=(--owner MafdyADaoud
+          --signer-workflow MafdyADaoud/fogline/.github/workflows/release.yml) ;;
+      *)
+        source=(--repo "$repo" --signer-workflow "$repo/.github/workflows/release.yml") ;;
+    esac
+    gh attestation verify "$archive" "${source[@]}" ||
       fail "The build attestation of $archive could not be verified"
   else
     echo "::notice title=Fogline::Checksum verified. The build attestation was not checked, because that needs the GitHub CLI and github.com."

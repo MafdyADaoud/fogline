@@ -4,7 +4,7 @@ title: "Fogline: measuring who understands which parts of a codebase"
 type: software
 authors:
   - name: "The Fogline Authors"
-repository-code: "https://github.com/MafdyADaoud/fogline"
+repository-code: "https://github.com/fogline-dev/fogline"
 license: Apache-2.0
 keywords:
   - comprehension debt
