@@ -348,7 +348,7 @@ impl SqliteStore {
         }))
     }
 
-    async fn repo_ai_share(&self, repo_id: &str) -> Result<f64, StoreError> {
+    pub(crate) async fn repo_ai_share(&self, repo_id: &str) -> Result<f64, StoreError> {
         let row = sqlx::query(
             "SELECT COALESCE(SUM(ai_lines), 0) AS ai,
                     COALESCE(SUM(human_lines), 0) AS human,
