@@ -1,7 +1,7 @@
 <idea-plugin>
     <id>dev.fogline.jetbrains</id>
     <name>Fogline</name>
-    <vendor email="oss@fogline.dev" url="https://github.com/MafdyADaoud/fogline">Fogline</vendor>
+    <vendor email="oss@fogline.dev" url="https://github.com/fogline-dev/fogline">Fogline</vendor>
     <description><![CDATA[
         Offline fog-of-war gutter indicators and 2-minute module briefs powered by
         <code>.fogline/ide-snapshot.json</code>. Shows only your own local score vs &theta;

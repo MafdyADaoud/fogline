@@ -11,6 +11,11 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 ### Changed
 
 - New crate `fogline-flows` holds the pull request briefing, merge gate, gate simulation and self-check logic that lived inside the `fogline` command line, so a server can run the same code. Commands and their output are unchanged (#21).
+- The repository moved to `fogline-dev/fogline`. Workflows that use the GitHub Action should change `MafdyADaoud/fogline/integrations/github-action` to `fogline-dev/fogline/integrations/github-action`. The signatures of v0.1.0 and v0.2.0 still name the old address; the README shows how to check them.
+
+### Fixed
+
+- GitHub Action: v0.2.0 can no longer check its own build attestation, because GitHub does not find attestations through a repository that has moved. The installer now looks them up under the old owner for v0.1.0 and v0.2.0.
 
 ## [0.2.0] - 2026-12-24
 
@@ -106,6 +111,6 @@ First public pre-release: the local CLI (`fogline scan`, `fogline map`, `fogline
 
 - Change decay no longer counts a member's own later commits against their earlier evidence, so steady contributors aren't scored below one-commit authors (#75).
 
-[Unreleased]: https://github.com/MafdyADaoud/fogline/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/MafdyADaoud/fogline/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/MafdyADaoud/fogline/releases/tag/v0.1.0
+[Unreleased]: https://github.com/fogline-dev/fogline/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/fogline-dev/fogline/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/fogline-dev/fogline/releases/tag/v0.1.0

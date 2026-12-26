@@ -10,7 +10,7 @@ Fogline is pre-alpha. Only the latest commit on `main` receives security fixes u
 
 **Please do not open a public issue for security problems.**
 
-Report privately through [GitHub Security Advisories](https://github.com/MafdyADaoud/fogline/security/advisories/new). Include:
+Report privately through [GitHub Security Advisories](https://github.com/fogline-dev/fogline/security/advisories/new). Include:
 
 - what you found and where (file, crate, endpoint or MCP tool),
 - steps to reproduce,

@@ -4,9 +4,9 @@ description: Self-hosted Fogline MCP server with private-by-default policies and
 type: application
 version: 0.2.0
 appVersion: "0.2.0"
-home: https://github.com/MafdyADaoud/fogline
+home: https://github.com/fogline-dev/fogline
 sources:
-  - https://github.com/MafdyADaoud/fogline
+  - https://github.com/fogline-dev/fogline
 keywords:
   - fogline
   - mcp
@@ -16,4 +16,4 @@ keywords:
   - ollama
 maintainers:
   - name: The Fogline Authors
-    url: https://github.com/MafdyADaoud/fogline
+    url: https://github.com/fogline-dev/fogline
