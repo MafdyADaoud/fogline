@@ -1,6 +1,6 @@
 {
   "name": "@fogline/backstage-plugin",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Aggregate-only Fogline comprehension health card for Backstage entities.",
   "license": "Apache-2.0",
   "type": "module",

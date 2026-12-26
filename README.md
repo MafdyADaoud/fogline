@@ -57,20 +57,20 @@ Install Fogline, then scan any git repository you have checked out.
   <img src="docs/assets/quickstart.gif" alt="Fogline 0.1.0 demo: fogline scan and fogline map" width="100%">
 </p>
 
-**1. Install.** Download the binary for your platform from the [v0.2.0 release](https://github.com/fogline-dev/fogline/releases/tag/v0.2.0) and check it:
+**1. Install.** Download the binary for your platform from the [v0.2.1 release](https://github.com/fogline-dev/fogline/releases/tag/v0.2.1) and check it:
 
 ```bash
 # Linux (static binary; on Arm use aarch64-unknown-linux-musl)
 target=x86_64-unknown-linux-musl
 # macOS: target=aarch64-apple-darwin (Apple silicon) or x86_64-apple-darwin (Intel)
-base=https://github.com/fogline-dev/fogline/releases/download/v0.2.0
-curl -fsSLO "$base/fogline-v0.2.0-$target.tar.gz"
+base=https://github.com/fogline-dev/fogline/releases/download/v0.2.1
+curl -fsSLO "$base/fogline-v0.2.1-$target.tar.gz"
 curl -fsSLO "$base/SHA256SUMS.txt"
 shasum -a 256 --check --ignore-missing SHA256SUMS.txt
-tar xzf "fogline-v0.2.0-$target.tar.gz" && sudo mv fogline /usr/local/bin/
+tar xzf "fogline-v0.2.1-$target.tar.gz" && sudo mv fogline /usr/local/bin/
 ```
 
-On Windows, download `fogline-v0.2.0-x86_64-pc-windows-msvc.zip` from the same page, unzip it and put `fogline.exe` on your `PATH`.
+On Windows, download `fogline-v0.2.1-x86_64-pc-windows-msvc.zip` from the same page, unzip it and put `fogline.exe` on your `PATH`.
 
 Or build it with Cargo (Rust 1.95 or newer; compiling takes a few minutes):
 
@@ -118,19 +118,18 @@ The "No verified experts yet" line is expected on a first scan. Commits alone ar
 
 <br>
 
-Every release file is signed with keyless [Cosign](https://docs.sigstore.dev/) and has a GitHub build attestation. A CycloneDX SBOM (`fogline-v0.2.0-sbom.cdx.json`) ships with each release.
+Every release file is signed with keyless [Cosign](https://docs.sigstore.dev/) and has a GitHub build attestation. A CycloneDX SBOM (`fogline-v0.2.1-sbom.cdx.json`) ships with each release.
 
 ```bash
 cosign verify-blob SHA256SUMS.txt \
   --bundle SHA256SUMS.txt.sigstore.json \
-  --certificate-identity-regexp '^https://github.com/MafdyADaoud/fogline/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-identity-regexp '^https://github.com/fogline-dev/fogline/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-gh attestation verify "fogline-v0.2.0-$target.tar.gz" --owner MafdyADaoud \
-  --signer-workflow MafdyADaoud/fogline/.github/workflows/release.yml
+gh attestation verify "fogline-v0.2.1-$target.tar.gz" --repo fogline-dev/fogline
 ```
 
-v0.1.0 and v0.2.0 were signed before the repository moved from `MafdyADaoud/fogline` to `fogline-dev/fogline`, so their signatures name the old address and GitHub lists their attestations under the old owner. From the next release on, use `fogline-dev/fogline` in the first command and `--repo fogline-dev/fogline` in the second.
+v0.1.0 and v0.2.0 were signed before the repository moved from `MafdyADaoud/fogline`. To check those, use the old address in the first command and `--owner MafdyADaoud --signer-workflow MafdyADaoud/fogline/.github/workflows/release.yml` instead of `--repo` in the second.
 
 </details>
 
