@@ -10,6 +10,8 @@ Pushing a `vX.Y.Z` tag runs [`.github/workflows/release.yml`](../.github/workflo
 6. **Publish to crates.io** (tags only): waits for approval in the `crates-io` environment, checks that the tag matches the crate version, then publishes `fogline-core`, `fogline-git`, `fogline-parse`, `fogline-llm`, `fogline-platforms`, `fogline-store`, `fogline-flows`, `fogline-mcp` and `fogline` (the CLI) in dependency order. A crate's first publish needs a token with `publish-new`.
 7. **Check `cargo install fogline`** (tags only, after publishing): installs the new version from crates.io on a clean Ubuntu runner, retrying while the index catches up, then runs `scan` and `map`.
 
+If GitHub has no free runner for a job (mostly Arm64 Macs), it cancels the job after about 15 minutes. [`release-retry.yml`](../.github/workflows/release-retry.yml) then re-runs it, up to 7 times. After that, or if a job ran and failed, use **Re-run failed jobs** on the run once you know the cause.
+
 ## One-time setup (maintainer)
 
 1. On crates.io, create an API token with the `publish-new` and `publish-update` scopes, limited to the crates `fogline` and `fogline-*` (the pattern `fogline-*` alone doesn't cover the CLI crate `fogline`).
