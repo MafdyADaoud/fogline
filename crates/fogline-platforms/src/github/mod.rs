@@ -4,11 +4,13 @@ mod action;
 mod api;
 mod app;
 mod login;
+mod redelivery;
 mod webhook;
 
 pub use action::{ActionEgressGuard, GitHubActionAdapter, GitHubActionConfig};
 pub use app::{GitHubAppAdapter, GitHubAppConfig};
 pub use login::{GitHubAppCredentials, InstallationToken, create_installation_token};
+pub use redelivery::{RedeliveryOutcome, redeliver_failed_webhooks};
 pub use webhook::verify_webhook_signature;
 
 use serde::Serialize;

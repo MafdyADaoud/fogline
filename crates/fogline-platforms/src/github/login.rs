@@ -61,7 +61,7 @@ impl GitHubAppCredentials {
     }
 
     /// Sign the token that proves to GitHub that the caller is this app.
-    fn app_token(&self, now_secs: i64) -> Result<String, PlatformError> {
+    pub(super) fn app_token(&self, now_secs: i64) -> Result<String, PlatformError> {
         let claims = json_body(&AppTokenClaims {
             iat: now_secs - ISSUED_AT_SKEW_SECS,
             exp: now_secs + APP_TOKEN_LIFETIME_SECS,
