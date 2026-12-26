@@ -10,6 +10,7 @@ All notable changes to Fogline are documented here. The format follows [Keep a C
 - `fogline-flows`: `fetch_target_policy` reads `.fogline.yml` from a pull request's target branch through the platform API, without a checkout (#21).
 - `fogline-store`: the `Store` trait, the visibility rule as public functions, and a privacy test suite (feature `privacy-suite`) that any database behind Fogline must pass (#21).
 - `fogline-store`: `team_health_rows` computes team figures from plain records, so every database counts the same way (#21).
+- `fogline-platforms`: `redeliver_failed_webhooks` asks GitHub to send a GitHub App's failed webhooks again, which GitHub never does by itself (#21).
 
 ### Changed
 
