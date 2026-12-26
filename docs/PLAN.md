@@ -55,6 +55,7 @@ fogline/
     fogline-parse/             # tree-sitter: modules, symbols, ownership boundaries
     fogline-llm/               # provider trait + adapters, prompt templates, budget guard
     fogline-platforms/         # GitHub, GitLab, Bitbucket, Azure DevOps behind one trait
+    fogline-flows/             # PR briefings, gates and self-checks, shared by CLI and server
     fogline-store/             # sqlx: Postgres (server) and SQLite (local CLI)
     fogline-game/              # XP, quests, badges, bounties, seasons (rules engine)
     fogline-mcp/               # rmcp server: stdio + Streamable HTTP
@@ -74,7 +75,7 @@ fogline/
     PLAN.md  DECISIONS.md  adr/
 ```
 
-**Open-core boundary (decided 2026-12-24, #5):** Apache-2.0 for `core`, `git`, `parse`, `llm`, `platforms`, `cli`, `mcp`, `wasm` and the CI integrations. `api`, `worker`, `game`, the server side of `store` and `apps/web` are proprietary. This public repository holds only the Apache-2.0 crates; the proprietary ones will live in a separate private repository. See [ADR 0001](adr/0001-open-core.md).
+**Open-core boundary (decided 2026-12-24, #5):** Apache-2.0 for `core`, `git`, `parse`, `llm`, `platforms`, `flows`, `cli`, `mcp`, `wasm` and the CI integrations. `api`, `worker`, `game`, the server side of `store` and `apps/web` are proprietary. This public repository holds only the Apache-2.0 crates; the proprietary ones will live in a separate private repository. See [ADR 0001](adr/0001-open-core.md).
 
 ## Data model
 

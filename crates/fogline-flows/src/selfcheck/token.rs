@@ -2,7 +2,6 @@
 
 use std::fmt;
 
-use anyhow::{Result, anyhow};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hmac::{Hmac, KeyInit, Mac};
@@ -10,6 +9,8 @@ use ring::hkdf::{HKDF_SHA256, KeyType, Salt};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+use crate::error::FlowError;
 
 const TOKEN_VERSION: u8 = 1;
 const KEY_LEN: usize = 32;
@@ -44,15 +45,17 @@ impl LinkSigningKey {
     /// # Errors
     ///
     /// Returns an error if `secret` is blank or HKDF derivation fails.
-    pub fn from_secret(secret: &str) -> Result<Self> {
+    pub fn from_secret(secret: &str) -> Result<Self, FlowError> {
         if secret.trim().is_empty() {
-            return Err(anyhow!("self-check signing secret cannot be empty"));
+            return Err(FlowError::Crypto("self-check signing secret cannot be empty"));
         }
         let salt = Salt::new(HKDF_SHA256, HKDF_SALT);
         let prk = salt.extract(secret.as_bytes());
-        let okm = prk.expand(HKDF_INFO, KeyBytesLen).map_err(|_| anyhow!("HKDF expand failed"))?;
+        let okm = prk
+            .expand(HKDF_INFO, KeyBytesLen)
+            .map_err(|_| FlowError::Crypto("HKDF expand failed"))?;
         let mut bytes = [0_u8; KEY_LEN];
-        okm.fill(&mut bytes).map_err(|_| anyhow!("HKDF fill failed"))?;
+        okm.fill(&mut bytes).map_err(|_| FlowError::Crypto("HKDF fill failed"))?;
         Ok(Self(bytes))
     }
 
@@ -61,12 +64,11 @@ impl LinkSigningKey {
     /// # Errors
     ///
     /// Returns an error if random generation fails.
-    #[allow(dead_code)]
-    pub fn generate() -> Result<Self> {
+    pub fn generate() -> Result<Self, FlowError> {
         let mut bytes = [0_u8; KEY_LEN];
         SystemRandom::new()
             .fill(&mut bytes)
-            .map_err(|_| anyhow!("failed to draw random signing key bytes"))?;
+            .map_err(|_| FlowError::Crypto("failed to draw random signing key bytes"))?;
         Ok(Self(bytes))
     }
 }
@@ -111,9 +113,11 @@ pub fn sha256_hex(input: &str) -> String {
 /// # Errors
 ///
 /// Returns an error if the OS CSPRNG fails.
-pub fn random_hex<const N: usize>() -> Result<String> {
+pub fn random_hex<const N: usize>() -> Result<String, FlowError> {
     let mut bytes = [0_u8; N];
-    SystemRandom::new().fill(&mut bytes).map_err(|_| anyhow!("failed to draw random bytes"))?;
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| FlowError::Crypto("failed to draw random bytes"))?;
     Ok(hex::encode(bytes))
 }
 
@@ -128,7 +132,7 @@ pub fn issue_one_time_token(
     key: &LinkSigningKey,
     self_check_id: &str,
     expires_at: i64,
-) -> Result<(String, String)> {
+) -> Result<(String, String), FlowError> {
     let nonce = random_hex::<NONCE_LEN>()?;
     let nonce_hash = sha256_hex(&nonce);
     let claims =
@@ -136,8 +140,8 @@ pub fn issue_one_time_token(
     let payload_json = serde_json::to_vec(&claims)?;
     let payload_b64 = URL_SAFE_NO_PAD.encode(payload_json);
 
-    let mut mac =
-        HmacSha256::new_from_slice(&key.0).map_err(|_| anyhow!("invalid HMAC signing key"))?;
+    let mut mac = HmacSha256::new_from_slice(&key.0)
+        .map_err(|_| FlowError::Crypto("invalid HMAC signing key"))?;
     mac.update(SIGNING_DOMAIN);
     mac.update(payload_b64.as_bytes());
     let sig_b64 = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());

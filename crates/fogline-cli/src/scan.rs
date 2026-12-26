@@ -10,8 +10,9 @@ use fogline_core::{
     CriticalityInputs, MemberSignals, ModuleInput, Policy, RepoScoreReport, ScoringConfig, Signal,
     SignalKind, evaluate_repo,
 };
-use fogline_git::{AttributionSource, CommitStats, WalkOptions, list_tracked_files, walk_history};
-use fogline_parse::{ModuleInfo, scan_modules, scan_modules_from_files};
+use fogline_flows::scan_repo_modules;
+use fogline_git::{AttributionSource, CommitStats, WalkOptions, walk_history};
+use fogline_parse::ModuleInfo;
 use fogline_store::{
     CommitRecord, ComprehensionScoreRecord, MemberConsent, MemberRecord, MemberRole,
     ModuleChurnRecord, ModuleRecord, RepoRecord, ScanWriter, SignalRecord, SqliteStore,
@@ -141,22 +142,6 @@ struct ModuleAccum {
     /// Lines added plus deleted per author email, for change decay.
     author_churn: BTreeMap<String, u64>,
     commits: BTreeSet<String>,
-}
-
-/// Scan repository modules using Git's tracked file index when available, falling back to a
-/// filesystem walk for non-Git directories.
-///
-/// # Errors
-///
-/// Returns an error if module parsing fails.
-pub fn scan_repo_modules(repo_path: &Path) -> Result<Vec<ModuleInfo>> {
-    match list_tracked_files(repo_path) {
-        Ok(tracked) => scan_modules_from_files(repo_path, &tracked).with_context(|| {
-            format!("failed to parse tracked modules in `{}`", repo_path.display())
-        }),
-        Err(_) => scan_modules(repo_path)
-            .with_context(|| format!("failed to parse modules in `{}`", repo_path.display())),
-    }
 }
 
 /// Run a full local scan over `repo_path` for the last `months` months (`0` = full history).

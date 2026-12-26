@@ -1,0 +1,1 @@
+Throwaway RSA key made for the tests in `github_app_login.rs`, in both PEM encodings GitHub and OpenSSL use. It belongs to no GitHub App. The PEM header lines are added by the test, so secret scanners don't flag these files.
