@@ -105,9 +105,12 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v5
+      - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: 8.14.3
+          # The default cache since v6 is a proprietary component with its own terms of use.
+          # `basic` is the MIT-licensed one.
+          cache-provider: basic
       # Builds the plugin zip too, so plugin.xml and the IDE API calls are checked, not only the
       # pure Kotlin scoring tests.
       - run: gradle test buildPlugin --console=plain
