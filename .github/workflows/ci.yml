@@ -172,20 +172,22 @@ jobs:
 
   action-install:
     # integrations/github-action: download, verify and run a published release.
-    name: Action installs a release (${{ matrix.os }})
+    name: Action installs ${{ matrix.version }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        # Fixed releases: the default one doesn't exist yet while a release is prepared. They are
+        # signed by the old and the new repository, which install.sh checks in different ways.
+        version: [v0.1.0, v0.2.1]
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: ./integrations/github-action
         with:
-          # A fixed release: the default one doesn't exist yet while a release is prepared.
-          version: v0.1.0
+          version: ${{ matrix.version }}
           gate: "false"
           brief: "false"
       - run: fogline demo
